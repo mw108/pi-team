@@ -984,14 +984,22 @@ export async function resolveValidationObligationMatches(
     const possible: {
       match: ValidationObligationMatch;
       completedAt: string;
+      failedExact: boolean;
     }[] = [];
     for (const candidate of candidates) {
       if (!available.has(candidate.executionId)) continue;
       const match = await matchValidationObligation(command, candidate, cwd);
-      if (match) possible.push({ match, completedAt: candidate.completedAt });
+      if (match)
+        possible.push({
+          match,
+          completedAt: candidate.completedAt,
+          failedExact: match.matchType === "EXACT" && candidate.exitCode !== 0,
+        });
     }
     possible.sort(
       (left, right) =>
+        // A different invocation cannot erase a failed exact required command.
+        Number(right.failedExact) - Number(left.failedExact) ||
         right.completedAt.localeCompare(left.completedAt) ||
         (left.match.matchType === "EXACT" ? -1 : 1),
     );
@@ -1125,6 +1133,20 @@ export function classifyVerifiedCommand(
   const output = withoutAnsi(
     [result.output, result.stdoutTail, result.stderrTail].join("\n"),
   );
+  const runtimeDiagnostic = output.match(
+    /(?:^|\n)[^\r\n]*(?:Angular CLI requires a minimum Node\.js version|requires (?:Python|PHP|Node\.js|Java|Ruby) (?:version )?[^\r\n]*(?:or (?:higher|newer)|or greater)|UnsupportedClassVersionError|Your Composer dependencies require a PHP version)[^\r\n]*/i,
+  );
+  if (
+    runtimeDiagnostic &&
+    !/AssertionError:|\btests?:\s*\d+\s+failed\b|\b\d+\s+tests?\s+failed\b/i.test(
+      output,
+    )
+  )
+    return outcome(
+      "INFRASTRUCTURE_ERROR",
+      `Runtime/toolchain incompatibility prevented validation. Observed diagnostic: ${redactVisibleText(runtimeDiagnostic[0].trim()).slice(0, 600)}. Correct the runtime in the execution environment, then retry Tester to rerun the exact required command.`,
+      false,
+    );
   const consoleError = output.match(
     /No\s+arguments\s+expected\s+for\s+"([a-zA-Z0-9:_-]+)"\s+command,\s*got\s+"([^"\r\n]+)"\./,
   );

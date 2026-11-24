@@ -1434,7 +1434,11 @@ export class PiRunner implements AgentRunner {
                 (candidate) => candidate.command.id === match.requiredCommandId,
               )
             : policyFor(item.commandIdentity);
-          if (policy || outcome.validationType !== "DIAGNOSTIC") return policy;
+          if (
+            policy ||
+            (!required.length && outcome.validationType !== "DIAGNOSTIC")
+          )
+            return policy;
           return {
             command: {
               ...item.command,
@@ -1447,9 +1451,12 @@ export class PiRunner implements AgentRunner {
             discovery: "DISCOVERED" as const,
             status: "OPTIONAL" as const,
             reasonCode: "EXECUTED_OPTIONAL_DIAGNOSTIC",
-            explanation: item.command.verificationId
-              ? "The Tester executed this diagnostic, but no current Contract, workflow configuration, or verification plan makes it a mandatory gate."
-              : "The Tester executed this diagnostic without a structured verification identity; the invocation remains audit evidence but does not create a mandatory retry obligation.",
+            explanation:
+              outcome.validationType !== "DIAGNOSTIC"
+                ? "Supplemental validation does not replace any required project command or create a mandatory verification obligation."
+                : item.command.verificationId
+                  ? "The Tester executed this diagnostic, but no current Contract, workflow configuration, or verification plan makes it a mandatory gate."
+                  : "The Tester executed this diagnostic without a structured verification identity; the invocation remains audit evidence but does not create a mandatory retry obligation.",
             evidence: [
               {
                 source: "tester_execution",

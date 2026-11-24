@@ -2727,3 +2727,116 @@ test("Composer prerequisite argument rejection requires verified wrapper context
     "INDETERMINATE",
   );
 });
+
+test("runtime startup incompatibilities use infrastructure semantics without hiding assertions", () => {
+  for (const [executable, args, identity, diagnostic] of [
+    [
+      "npm",
+      ["run", "build"],
+      { tool: "ANGULAR", source: "package_script" },
+      "Node.js version v18.19.1 detected.\nThe Angular CLI requires a minimum Node.js version v22.22.3 or v24.15.0 or v26.0.0.",
+    ],
+    [
+      "npm",
+      ["test"],
+      undefined,
+      "The Angular CLI requires a minimum Node.js version v22.22.3.",
+    ],
+    [
+      "composer",
+      ["test"],
+      undefined,
+      'Your Composer dependencies require a PHP version ">= 8.2.0".',
+    ],
+    [
+      "java",
+      ["-jar", "validator.jar"],
+      undefined,
+      "java.lang.UnsupportedClassVersionError: compiled by a more recent version of the Java Runtime",
+    ],
+  ] as const) {
+    const result = classifiedResult(
+      executable,
+      [...args],
+      "test",
+      3,
+      diagnostic,
+      identity as ValidatorIdentity | undefined,
+    );
+    const outcome = classifyVerifiedCommand(result);
+    assert.equal(outcome.category, "INFRASTRUCTURE_ERROR");
+    assert.equal(outcome.recoverable, false);
+    assert.match(
+      outcome.reason,
+      /Observed diagnostic:.*(?:requires?|UnsupportedClassVersionError)/,
+    );
+    assert.match(outcome.reason, /execution environment.*retry Tester/);
+    const assertion = classifyVerifiedCommand({
+      ...result,
+      exitCode: 1,
+      output: `${diagnostic}\nAssertionError: expected true\nTests: 1 failed, 334 passed`,
+    });
+    assert.equal(
+      assertion.category,
+      identity ? "BUILD_FAILURE" : "TEST_FAILURE",
+    );
+  }
+});
+
+test("a direct Vitest command is not equivalent to a project Angular test script", async () => {
+  const cwd = await repository();
+  await writeFile(
+    join(cwd, "package.json"),
+    JSON.stringify({ scripts: { test: "ng test --watch=false" } }),
+  );
+  const required = {
+    id: "angular-tests",
+    executable: "npm",
+    args: ["test"],
+    purpose: "test" as const,
+  };
+  const direct = classifiedResult(
+    "npx",
+    ["vitest", "run"],
+    "test",
+    0,
+    "335 tests passed",
+  );
+  assert.equal(
+    await matchValidationObligation(required, direct, cwd),
+    undefined,
+  );
+  assert.deepEqual(
+    await resolveValidationObligationMatches([required], [direct], cwd),
+    [],
+  );
+});
+
+test("a passing equivalent invocation cannot erase a failed exact required command", async () => {
+  const cwd = await phpunitFixture({});
+  const exact = classifiedResult(
+    "php",
+    ["vendor/bin/phpunit"],
+    "test",
+    1,
+    "Tests: 1 failed",
+  );
+  const equivalent = {
+    ...classifiedResult(
+      "php",
+      ["vendor/bin/phpunit", "--colors=never"],
+      "test",
+      0,
+      "OK (73 tests)",
+    ),
+    executionId: "00000000-0000-4000-8000-000000000002",
+    completedAt: "2026-10-24T00:00:00.000Z",
+  };
+  const matches = await resolveValidationObligationMatches(
+    [exact.command as any],
+    [exact, equivalent],
+    cwd,
+  );
+  assert.equal(matches[0].executionId, exact.executionId);
+  assert.equal(matches[0].matchType, "EXACT");
+});

@@ -173,7 +173,14 @@ export async function executeRequiredValidationStage(
     state.cwd,
   );
   const resolved = new Set(
-    priorMatches.map((match) => match.requiredCommandId),
+    priorMatches
+      .filter((match) => {
+        const result = before.find(
+          (item) => item.executionId === match.executionId,
+        );
+        return result && (result.exitCode === 0 || result.attempt === attempt);
+      })
+      .map((match) => match.requiredCommandId),
   );
   const pending = required.filter((command) => !resolved.has(command.id));
   const evidence: CommandEvidence[] = [];

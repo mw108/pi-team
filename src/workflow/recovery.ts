@@ -1343,6 +1343,7 @@ export async function getWorkflowRecoveryPlan(
   cwd: string,
   active = false,
 ): Promise<WorkflowRecoveryPlan> {
+  let environmentFailureReason: string | undefined;
   if (
     !active &&
     !state.inFlight &&
@@ -1374,6 +1375,8 @@ export async function getWorkflowRecoveryPlan(
         continue;
       const interpreted = await withVerifiedWrapperDefinition(item, cwd);
       const outcome = classifyVerifiedCommand(interpreted);
+      if (outcome.category === "INFRASTRUCTURE_ERROR")
+        environmentFailureReason = `Required validation ${item.command.id} could not verify the project. Command: ${formatCommandLine({ ...item.command, purpose: "test" })}. ${outcome.reason} A retry requires command authorization under the current execution policy.`;
       if (
         item.exitCode !== 0 &&
         /No\s+arguments\s+expected\s+for/.test(
@@ -1425,6 +1428,12 @@ export async function getWorkflowRecoveryPlan(
     }
   }
   const plan = await planWorkflowRecovery(state, cwd, active);
+  if (
+    environmentFailureReason &&
+    plan.kind === "completed-quality-gate-blocked" &&
+    plan.agentId === "tester"
+  )
+    plan.reason += `\n${environmentFailureReason}`;
   if (active)
     return {
       ...plan,
