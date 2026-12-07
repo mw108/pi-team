@@ -1,0 +1,149 @@
+{
+  "workflowId": "4b51915a-b90e-4931-a432-ee0290400572",
+  "contract": {
+    "goal": "Make AddressController::update() return the related ContactPerson models of the updated Address in the API response, and extend AddressesApiTest to verify the update response includes data.contact_persons.",
+    "filesToModify": [
+      "app/Http/Controllers/API/V1/AddressController.php",
+      "tests/Feature/API/V1/AddressesApiTest.php"
+    ],
+    "filesToCreate": [],
+    "filesToDelete": [],
+    "requiredChanges": [
+      "In app/Http/Controllers/API/V1/AddressController.php update(): after the $address = DB::transaction(...) assignment and before building the response, add $address->load('contactPersons'); so the relation is loaded post-commit (reflecting any contact person created or updated inside the transaction). Keep the existing return response()->json([... new AddressResource($address) ...], 200) unchanged.",
+      "Update the update() method PHPDoc to state that the contactPersons relation is loaded for the response so the nested contact_persons collection is always present, matching index()/show().",
+      "In tests/Feature/API/V1/AddressesApiTest.php, extend test_update_replaces_existing_primary_contact_person_values to assert data.contact_persons is present as an array containing the updated primary contact person (id, address_id, salutation 'Dr.', first_name 'Werner', name 'Müller', priority 0) and that no entry exposes user_id.",
+      "Add a dedicated test in tests/Feature/API/V1/AddressesApiTest.php (e.g. test_update_returns_related_contact_persons) that creates an address owned by the user plus a primary ContactPerson (priority 0) and a secondary ContactPerson (another priority), issues a PATCH update, asserts 200, and asserts data.contact_persons contains both contact person ids with correct attributes (address_id, salutation, first_name, name, priority) and no user_id key, reusing the existing contactPersonEntryWithIdentifier() helper.",
+      "Add an assertion (in a new or existing update test) that updating an address with no contact persons returns data.contact_persons as an empty array (key present), consistent with the index/show empty-collection tests."
+    ],
+    "technicalDecisions": [
+      "Load the relation via $address->load('contactPersons') after DB::transaction() commits rather than re-fetching the address row with ->with('contactPersons'), avoiding an extra SELECT for the address itself while still reflecting contact-person writes performed inside the transaction.",
+      "Keep AddressResource unchanged and rely on its existing whenLoaded('contactPersons', ...) conditional plus ContactPersonResource mapping, so no API contract change is introduced beyond adding the nested key to update responses.",
+      "Scope the fix to update() only; do not modify store(), which is out of scope for this task."
+    ],
+    "constraints": [
+      "The response must continue to use AddressResource for consistency with index/show/store.",
+      "The contact_persons key must be present in the update response, serializing as an empty array when no related records exist.",
+      "Do not alter the single DB::transaction write boundary or the atomicity of address + primary contact person writes.",
+      "Follow project PHP conventions: explicit return types, PHPDoc blocks over inline comments, and reuse existing test helpers/factories (ContactPerson::factory()->recycle($user, $address), contactPersonEntryWithIdentifier()).",
+      "Do not touch baseline dirty paths unrelated to this task."
+    ],
+    "requiredTests": [
+      {
+        "description": "Update response includes data.contact_persons with all related ContactPerson models (primary + secondary) carrying correct attributes and no user_id exposure",
+        "action": "modify",
+        "file": "tests/Feature/API/V1/AddressesApiTest.php",
+        "scope": "integration",
+        "acceptanceCriteria": [
+          "PATCH update returns HTTP 200",
+          "data.contact_persons is present as an array",
+          "both primary and secondary contact person ids are returned",
+          "each entry has correct address_id, salutation, first_name, name, priority",
+          "no entry exposes user_id"
+        ]
+      },
+      {
+        "description": "Update response reflects the updated primary contact person values in data.contact_persons",
+        "action": "modify",
+        "file": "tests/Feature/API/V1/AddressesApiTest.php",
+        "scope": "integration",
+        "acceptanceCriteria": [
+          "after a PATCH that rewrites primary contact person values, data.contact_persons[0] reflects the new salutation/first_name/name",
+          "priority remains 0 and address_id matches the updated address"
+        ]
+      },
+      {
+        "description": "Update response for an address without contact persons returns data.contact_persons as an empty array (key present)",
+        "action": "modify",
+        "file": "tests/Feature/API/V1/AddressesApiTest.php",
+        "scope": "integration",
+        "acceptanceCriteria": [
+          "data.contact_persons key is present",
+          "data.contact_persons serializes as []"
+        ]
+      },
+      {
+        "description": "No regression in existing AddressesApiTest coverage for index/show/store/update/destroy contact_persons behavior",
+        "action": "existing",
+        "file": "tests/Feature/API/V1/AddressesApiTest.php",
+        "scope": "integration",
+        "acceptanceCriteria": [
+          "full php artisan test --filter AddressesApiTest run passes"
+        ]
+      }
+    ],
+    "acceptanceCriteria": [
+      "AddressController::update() loads the contactPersons relation on the returned Address model after the transaction commits.",
+      "The update JSON response includes data.contact_persons containing every related ContactPerson, serialized via the existing AddressResource/ContactPersonResource mapping.",
+      "data.contact_persons is an empty array when the address has no contact persons.",
+      "No user_id is exposed for any contact person entry in the update response.",
+      "php artisan test --filter AddressesApiTest passes with the new and modified assertions."
+    ],
+    "knownRisks": [
+      "Adds one extra SELECT for the contact persons on every update request (expected and required for correctness).",
+      "A client that relied on the previous omission of data.contact_persons in update responses will now receive an extra key; this is the intended behavior correction aligning update with index/show.",
+      "store() still omits contact_persons, leaving a partial CRUD response-shape inconsistency (out of scope for this task)."
+    ]
+  },
+  "historicalBuildOutcome": {
+    "id": "detected-063ff8887a48",
+    "validationType": "BUILD",
+    "validator": "VITE",
+    "validatorSource": "package_script",
+    "outcome": "TOOL_UNAVAILABLE",
+    "reason": "The required vite executable could not be found; validation did not run",
+    "recoverable": false,
+    "applicability": "REQUIRED",
+    "applicabilityReasonCode": "EXPLICIT_CONTRACT_REQUIREMENT",
+    "applicabilityExplanation": "The Implementation Contract explicitly requires this build.",
+    "applicabilityEvidence": [
+      {
+        "source": "implementation_contract",
+        "reference": "requiredChanges[0]",
+        "detail": "Explicitly requires build verification."
+      }
+    ],
+    "buildAssessment": {
+      "runtimeDependency": {
+        "status": "DETECTED",
+        "evidence": [
+          {
+            "source": "runtime_asset_consumer",
+            "reference": "resources/views/welcome.blade.php",
+            "detail": "Referenced by routes/web.php."
+          },
+          {
+            "source": "runtime_entry_point",
+            "reference": "routes/web.php",
+            "detail": "Renders resources/views/welcome.blade.php."
+          }
+        ]
+      },
+      "taskRelevance": {
+        "status": "UNRELATED",
+        "evidence": [
+          {
+            "source": "implementation_contract",
+            "reference": "file scope",
+            "detail": "No frontend source, build configuration, or detected runtime asset consumer is changed by this task."
+          }
+        ]
+      },
+      "gateRequirement": {
+        "status": "REQUIRED",
+        "reasonCode": "EXPLICIT_CONTRACT_REQUIREMENT",
+        "explanation": "The Implementation Contract explicitly requires this build.",
+        "evidence": [
+          {
+            "source": "implementation_contract",
+            "reference": "requiredChanges[0]",
+            "detail": "Explicitly requires build verification."
+          }
+        ]
+      }
+    },
+    "requiredCommandId": "detected-063ff8887a48",
+    "matchType": "EXACT",
+    "matchReasonCode": "EXACT_COMMAND_IDENTITY",
+    "matchEvidence": ["Executable and argument identity match exactly."]
+  }
+}

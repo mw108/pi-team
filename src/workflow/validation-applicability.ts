@@ -71,7 +71,7 @@ export interface ValidationApplicability {
 
 interface ContractEvidence {
   paths: string[];
-  statements: { reference: string; text: string; requiredField: boolean }[];
+  statements: { reference: string; text: string }[];
   requiredTests: number;
 }
 
@@ -182,34 +182,30 @@ function contractEvidence(state: WorkflowState): ContractEvidence {
   if (!parsed.success) return { paths: [], statements: [], requiredTests: 0 };
   const contract = parsed.data;
   const statements: ContractEvidence["statements"] = [];
-  const add = (reference: string, values: string[], requiredField = false) =>
+  const add = (reference: string, values: string[]) =>
     values.forEach((text, index) =>
       statements.push({
         reference: `${reference}[${index}]`,
         text,
-        requiredField,
       }),
     );
   statements.push({
     reference: "goal",
     text: contract.goal,
-    requiredField: false,
   });
-  add("requiredChanges", contract.requiredChanges, true);
+  add("requiredChanges", contract.requiredChanges);
   add("technicalDecisions", contract.technicalDecisions);
   add("constraints", contract.constraints);
-  add("acceptanceCriteria", contract.acceptanceCriteria, true);
+  add("acceptanceCriteria", contract.acceptanceCriteria);
   contract.requiredTests.forEach((test, index) => {
     statements.push({
       reference: `requiredTests[${index}].description`,
       text: test.description,
-      requiredField: true,
     });
     (test.acceptanceCriteria ?? []).forEach((text, criterion) =>
       statements.push({
         reference: `requiredTests[${index}].acceptanceCriteria[${criterion}]`,
         text,
-        requiredField: true,
       }),
     );
   });
@@ -240,31 +236,55 @@ function isNegatedBuildStatement(text: string) {
 function contractBuildRequirement(
   contract: ContractEvidence,
   command: Command,
+  tool?: string,
 ): ValidationApplicabilityEvidence | undefined {
-  const exact = new RegExp(`\\b${escaped(renderedCommand(command))}\\b`, "i");
-  const build = /\b(?:build|compile|bundle)(?:ing)?\b/i;
-  const positive =
-    /\b(?:must|shall|required|require|verify|verification|validate|validation|pass|succeed)\b/i;
-  const imperative =
-    /^\s*(?:run|execute)\s+(?:the\s+)?(?:npm\s+run\s+build|build|compile|bundle)\b/i;
+  // A required implementation field is not itself a validation obligation.
+  // Match an instruction about a build/check, never an incidental word such as
+  // "building the response". Keep intent and target in the same clause.
+  const exact = escaped(renderedCommand(command));
+  const qualifier = [
+    "frontend",
+    "production",
+    "project",
+    "asset",
+    "assets",
+    ...(tool ? [escaped(tool)] : []),
+  ].join("|");
+  const buildTarget = `(?:(?:${qualifier})\\s+)?(?:build|compilation|bundling)(?:\\s+(?:verification|validation|check))?\\b(?=\\s*(?:$|[.,:]|(?:must|shall|is|are|to|before|after|with|for)\\b))`;
+  const commandTarget = `${exact}(?=$|[\\s\\x60'".,;)])`;
+  const instruction = new RegExp(
+    [
+      // A command must be the target of an instruction, or have a required
+      // result. Merely describing setup invoking that command is insufficient.
+      `\\b(?:run|execute|perform|verify|validate|require|requires)\\s+(?:(?:a|the|successful)\\s+)*[\\x60'"]?${commandTarget}`,
+      `${commandTarget}[\\x60'"]?\\s+(?:(?:is|are)\\s+required|(?:must|shall)\\s+(?:pass|succeed|complete))`,
+      `\\b(?:verify|validate|require|requires)\\s+(?:(?:a|the|successful)\\s+)*${buildTarget}`,
+      `^\\s*(?:run|execute|perform)\\s+(?:the\\s+)?${buildTarget}`,
+      // Anchor generic result requirements to avoid matching the "build" token
+      // inside a different command, e.g. "npm run build:docs must pass".
+      `^\\s*(?:the\\s+)?${buildTarget}\\s+(?:(?:is|are)\\s+required|(?:must|shall)\\s+(?:pass|succeed|complete))`,
+      `\\b(?:must|shall)\\s+(?:build|compile|bundle)\\s+(?:the\\s+)?(?:assets|application|project|frontend)\\b`,
+    ].join("|"),
+    "i",
+  );
   for (const statement of contract.statements) {
-    if (
-      (!exact.test(statement.text) && !build.test(statement.text)) ||
-      isNegatedBuildStatement(statement.text)
-    )
-      continue;
-    if (
-      statement.requiredField ||
-      positive.test(statement.text) ||
-      imperative.test(statement.text)
-    )
-      return {
-        source: "implementation_contract",
-        reference: statement.reference,
-        detail: exact.test(statement.text)
-          ? `Explicitly requires ${renderedCommand(command)}.`
-          : "Explicitly requires build verification.",
-      };
+    for (const clause of statement.text.split(/;|\n|\.\s+/)) {
+      if (isNegatedBuildStatement(clause)) continue;
+      const match = instruction.exec(clause);
+      if (
+        match ||
+        clause.trim().replace(/^[`'"]|[`'".]$/g, "") ===
+          renderedCommand(command)
+      )
+        return {
+          source: "implementation_contract",
+          reference: statement.reference,
+          detail: clause
+            .slice(match?.index ?? 0)
+            .trim()
+            .slice(0, 1000),
+        };
+    }
   }
 }
 
@@ -383,7 +403,7 @@ function frontendScope(paths: string[]): string[] {
     return (
       !/^(?:tests?|spec)\//i.test(normalized) &&
       !/\.(?:spec|test)\.[cm]?[jt]sx?$/i.test(normalized) &&
-      /^(?:resources\/(?:js|css)|src\/|projects\/|app\/frontend\/|frontend\/|client\/)|\.(?:[cm]?[jt]sx?|css|scss|sass|less|vue|svelte)$/i.test(
+      /^(?:resources\/(?:js|css)|app\/frontend\/|frontend\/|client\/)|\.(?:[cm]?[jt]sx?|css|scss|sass|less|vue|svelte)$/i.test(
         normalized,
       )
     );
@@ -573,7 +593,8 @@ async function buildApplicability(
   const contract = contractEvidence(state);
   const runtime = await runtimeAssetEvidence(state.cwd);
   const context = buildContext(contract, runtime);
-  const explicit = contractBuildRequirement(contract, command);
+  const identity = await resolveEffectiveValidationIdentity(command, state.cwd);
+  const explicit = contractBuildRequirement(contract, command, identity?.tool);
   if (explicit)
     return decision(
       discovered,
@@ -641,7 +662,6 @@ async function buildApplicability(
     /"laravel\/framework"\s*:/.test(composer) &&
     (await exists(join(state.cwd, "artisan"))),
   );
-  const identity = await resolveEffectiveValidationIdentity(command, state.cwd);
   if (
     !laravel &&
     identity?.validationType === "BUILD" &&
@@ -660,13 +680,13 @@ async function buildApplicability(
       context,
     );
 
-  if (runtime.detected && context.taskRelevance.status === "RELEVANT")
+  if (context.taskRelevance.status === "RELEVANT")
     return decision(
       discovered,
       "REQUIRED",
       "ACTIVE_FRONTEND_TASK_SCOPE",
       "The current task changes build inputs, configuration, or a runtime path that consumes generated assets.",
-      [...runtime.detected, ...context.taskRelevance.evidence],
+      [...context.taskRelevance.evidence, ...(runtime.detected ?? [])],
       context,
     );
 
@@ -732,29 +752,14 @@ async function buildApplicability(
       context,
     );
 
-  const frontendPaths = frontendScope(contract.paths);
-  if (frontendPaths.length)
-    return decision(
-      discovered,
-      laravel ? "AMBIGUOUS" : "REQUIRED",
-      laravel ? "UNRESOLVED_FRONTEND_BUILD_REQUIREMENT" : "FRONTEND_TASK_SCOPE",
-      laravel
-        ? "The task changes frontend sources, but no active Laravel asset consumer was verified."
-        : "The current workflow changes frontend sources governed by the discovered build.",
-      [
-        {
-          source: "implementation_contract",
-          reference: "file scope",
-          detail: `Frontend paths: ${frontendPaths.slice(0, 5).join(", ")}.`,
-        },
-      ],
-      context,
-    );
-
   const setup = scriptReferences.filter((reference) =>
     ["SETUP", "DEVELOPMENT", "BUILD"].includes(reference.context),
   );
-  if (laravel)
+  if (
+    laravel ||
+    (identity?.validationType === "BUILD" &&
+      contract.paths.some((path) => !/^(?:tests?|spec)\//i.test(path)))
+  )
     return decision(
       discovered,
       "NOT_APPLICABLE",

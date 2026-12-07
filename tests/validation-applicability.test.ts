@@ -1,15 +1,19 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { discoverCommands } from "../src/agents/discovery.ts";
 import { PiRunner } from "../src/agents/runner.ts";
-import { persistedTestSchema } from "../src/agents/schemas.ts";
+import { loadConfig } from "../src/config/loader.ts";
+import { persistedTestSchema, type Contract } from "../src/agents/schemas.ts";
+import { StateStore } from "../src/workflow/persistence.ts";
+import { getWorkflowRecoveryPlan } from "../src/workflow/recovery.ts";
 import { baseline } from "../src/workflow/git.ts";
 import { newState, stateSchema } from "../src/workflow/state.ts";
 import { renderProgress } from "../src/ui/progress.ts";
 import {
   classifyValidationScriptContext,
+  requiredValidationCommands,
   validationApplicability,
 } from "../src/workflow/validation-applicability.ts";
 import { recordVerifiedCommandResult } from "../src/workflow/verified-commands.ts";
@@ -388,14 +392,14 @@ test("frontend scope, explicit Contract requirements, and exact CI usage require
 });
 
 test("an undecidable generic build remains ambiguous instead of being skipped", async () => {
-  const { state } = await project({});
+  const { state } = await project({ files: [] });
   const policy = buildPolicy(await validationApplicability(state));
   assert.equal(policy.status, "AMBIGUOUS");
   assert.match(policy.explanation, /no decisive quality-gate requirement/i);
 });
 
 test("an ambiguous build blocks Tester even when another current check passes", async () => {
-  const { state } = await project({});
+  const { state } = await project({ files: [] });
   const command = {
     id: "diagnostic",
     executable: process.execPath,
@@ -454,7 +458,7 @@ test("explicit workflow commands remain required independently of discovery", as
 test("every applicability status has deterministic structured provenance", async () => {
   const required = await project({ ci: true });
   const notApplicable = await project({ laravel: true });
-  const ambiguous = await project({});
+  const ambiguous = await project({ files: [] });
   const optional = await project({
     laravel: true,
     packageScripts: { lint: "eslint ." },
@@ -563,5 +567,320 @@ test("Tester results, history, state recovery, and team status retain applicabil
         },
       ],
     }),
+  );
+});
+
+// Contract and historical outcome extracted from the reported workflow; no live
+// HAPAK files or historical state are changed by these temporary repositories.
+async function reportedProject(runtime = true, laravel = true) {
+  const fixture = JSON.parse(
+    await readFile(
+      new URL(
+        "./fixtures/backend-response-build-contract.json",
+        import.meta.url,
+      ),
+      "utf8",
+    ),
+  );
+  const result = await project({
+    laravel,
+    composerScripts: {
+      setup: ["npm install", "npm run build"],
+      test: "php artisan test",
+    },
+    files: fixture.contract.filesToModify,
+  });
+  result.state.results.reviewer = fixture.contract;
+  if (runtime) {
+    for (const [file, text] of [
+      ["resources/views/welcome.blade.php", "@vite(['resources/js/app.js'])"],
+      ["routes/web.php", "<?php Route::view('/', 'welcome');"],
+      ["vite.config.js", "export default { input: ['resources/js/app.js'] };"],
+    ]) {
+      await mkdir(join(result.cwd, file, ".."), { recursive: true });
+      await writeFile(join(result.cwd, file), text);
+    }
+  }
+  return { ...result, fixture };
+}
+
+function passingTester() {
+  const runner = new PiRunner();
+  runner.createSession = async () =>
+    ({
+      messages: [],
+      prompt: async () => {},
+      getLastAssistantText: () =>
+        JSON.stringify({ status: "PASS", commands: [], failedAreas: [] }),
+      extensionRunner: { emit: async () => {} },
+      dispose: () => {},
+      abort: async () => {},
+    }) as any;
+  return runner;
+}
+
+async function verifiedResult(
+  state: Parameters<typeof validationApplicability>[0],
+  command: Parameters<typeof recordVerifiedCommandResult>[1],
+  exitCode: number,
+  output: string,
+) {
+  const verified = await recordVerifiedCommandResult(
+    state,
+    command,
+    {
+      id: command.id,
+      exitCode,
+      output,
+      sandbox: {
+        mode: "none",
+        network: "host",
+        temporaryHome: true,
+        filesystemIsolation: false,
+      },
+    },
+    "tester",
+    1,
+  );
+  assert.ok(verified);
+  state.verifiedCommandResults.push(verified);
+}
+
+test("reported contract selects PHP gates, never a build from 'building the response'", async () => {
+  for (const runtime of [false, true]) {
+    const { cwd, state } = await reportedProject(runtime);
+    await mkdir(join(cwd, "vendor/bin"), { recursive: true });
+    await writeFile(join(cwd, "vendor/bin/pint"), "<?php // fixture");
+    state.discoveredCommands = await discoverCommands(cwd);
+    const policies = await validationApplicability(state);
+    const policy = buildPolicy(policies);
+    assert.equal(policy.status, "NOT_APPLICABLE");
+    assert.equal(policy.buildAssessment?.taskRelevance.status, "UNRELATED");
+    const required = requiredValidationCommands(policies);
+    assert.ok(required.some((command) => command.executable === "php"));
+    assert.ok(required.some((command) => command.executable === "composer"));
+    assert.ok(required.some((command) => /pint/.test(command.executable)));
+    assert.ok(!required.some((command) => command.id === policy.command.id));
+    for (const command of required)
+      await verifiedResult(state, command, 0, "Tests passed");
+    await verifiedResult(state, policy.command, 127, "sh: 1: vite: not found");
+    const result = (await passingTester().run("tester", state)) as any;
+    assert.equal(result.status, "PASS", result.reason);
+    const build = result.validationOutcomes.find(
+      (item: any) => item.validationType === "BUILD",
+    );
+    assert.equal(build.outcome, "NOT_APPLICABLE");
+    assert.equal(build.executionOutcome, "TOOL_UNAVAILABLE");
+    assert.ok(
+      !build.applicabilityEvidence.some(
+        (item: any) => item.reference === "requiredChanges[0]",
+      ),
+    );
+  }
+});
+
+test("explicit build obligations retain real quotes and block on unavailable tools", async () => {
+  for (const text of [
+    "Run npm run build",
+    "npm run build must pass",
+    "Verify the production build",
+    "The build must succeed",
+    "The Vite build is required for this workflow",
+  ]) {
+    const { state } = await reportedProject();
+    const reviewer = state.results.reviewer as Contract;
+    reviewer.acceptanceCriteria.push(text);
+    // Only the build is needed for this gate test; PHP requirement selection is
+    // covered above, avoiding any dependency on installed PHP/composer tools.
+    state.discoveredCommands = state.discoveredCommands.filter(
+      (item) => item.category === "build",
+    );
+    const policy = buildPolicy(await validationApplicability(state));
+    assert.equal(policy.status, "REQUIRED", text);
+    assert.equal(policy.reasonCode, "EXPLICIT_CONTRACT_REQUIREMENT");
+    assert.equal(policy.evidence[0].detail, text);
+    assert.equal(policy.buildAssessment?.taskRelevance.status, "UNRELATED");
+    await verifiedResult(state, policy.command, 127, "sh: 1: vite: not found");
+    const result = (await passingTester().run("tester", state)) as any;
+    assert.equal(result.status, "BLOCKED", result.reason);
+    assert.equal(result.validationOutcomes[0].outcome, "TOOL_UNAVAILABLE");
+    assert.equal(result.validationOutcomes[0].applicability, "REQUIRED");
+  }
+});
+
+test("long Contract clauses preserve the actual build instruction in bounded evidence", async () => {
+  const { state } = await reportedProject();
+  (state.results.reviewer as Contract).acceptanceCriteria = [
+    "Context for the verification: " +
+      "backend details ".repeat(100) +
+      "Run npm run build",
+  ];
+  const policy = buildPolicy(await validationApplicability(state));
+  assert.equal(policy.reasonCode, "EXPLICIT_CONTRACT_REQUIREMENT");
+  assert.equal(policy.evidence[0].reference, "acceptanceCriteria[0]");
+  assert.equal(policy.evidence[0].detail, "Run npm run build");
+});
+
+test("incidental build language in every contract field cannot invent an explicit gate", async () => {
+  const { state } = await reportedProject();
+  const reviewer = state.results.reviewer as Contract;
+  reviewer.requiredChanges = [
+    "Build the JSON response after the transaction",
+    "Compile the list of contact persons",
+    "Verify the build response helper returns contact persons",
+    "Run build function to produce the payload",
+    "Run npm run build:docs",
+  ];
+  reviewer.acceptanceCriteria = ["The response must include the compiled list"];
+  reviewer.constraints = ["Verify the response before building the payload"];
+  reviewer.technicalDecisions = [
+    "The setup script invokes npm run build during initialization",
+  ];
+  reviewer.requiredTests = [
+    {
+      description: "Validate building the response",
+      action: "existing",
+      file: "tests/Feature/API/V1/AddressesApiTest.php",
+      scope: "unit",
+    },
+  ];
+  assert.equal(
+    buildPolicy(await validationApplicability(state)).status,
+    "NOT_APPLICABLE",
+  );
+});
+
+test("build input and configuration changes require builds without a runtime consumer", async () => {
+  for (const laravel of [false, true]) {
+    for (const file of [
+      "resources/js/app.js",
+      "vite.config.js",
+      "package.json",
+      "tsconfig.json",
+    ]) {
+      const { state } = await project({ laravel, files: [file] });
+      const policy = buildPolicy(await validationApplicability(state));
+      assert.equal(policy.status, "REQUIRED", file);
+      assert.equal(policy.buildAssessment?.taskRelevance.status, "RELEVANT");
+      assert.match(
+        policy.evidence[0].detail!,
+        new RegExp(file.replaceAll(".", "\\.")),
+      );
+    }
+  }
+});
+
+test("Python backend change with unrelated npm scaffold uses the same requirement and gate path", async () => {
+  const { state } = await project({
+    files: ["src/api/address.py", "tests/test_address.py"],
+  });
+  (state.results.reviewer as typeof contract).requiredChanges = [
+    "Load related contacts before building the response",
+  ];
+  const build = buildPolicy(await validationApplicability(state));
+  assert.equal(build.status, "NOT_APPLICABLE");
+  const command = {
+    id: "backend-check",
+    executable: process.execPath,
+    args: ["-e", "process.exit(0)"],
+    purpose: "test" as const,
+    timeoutMs: 1000,
+  };
+  state.config.commands = [command];
+  await verifiedResult(state, build.command, 127, "vite: not found");
+  const result = (await passingTester().run("tester", state)) as any;
+  assert.equal(result.status, "PASS", result.reason);
+});
+
+test("historical false obligation survives audit while recovery and retry recompute applicability", async () => {
+  const { cwd, state, fixture } = await reportedProject();
+  state.discoveredCommands = state.discoveredCommands.filter(
+    (item) => item.category === "build",
+  );
+  state.config.commands = [
+    {
+      id: "backend-check",
+      executable: process.execPath,
+      args: ["-e", "process.exit(0)"],
+      purpose: "test",
+      timeoutMs: 1000,
+    },
+  ];
+  const build = buildPolicy(await validationApplicability(state));
+  await verifiedResult(state, build.command, 127, "vite: not found");
+  state.results.tester = {
+    status: "BLOCKED",
+    commands: [],
+    failedAreas: [],
+    validationOutcomes: [fixture.historicalBuildOutcome],
+  };
+  state.phase = "BLOCKED";
+  state.blocker = "Testing blocked: Required validation could not run";
+  for (const [event, detail] of [
+    ["agent_attempt_started", "tester"],
+    ["agent_attempt_completed", "tester"],
+    ["agent_completed", "tester"],
+    ["blocked", state.blocker],
+  ]) {
+    state.history.push({
+      at: new Date().toISOString(),
+      phase: "TEST",
+      event,
+      detail,
+      meta: { agent: "tester", attempt: 1 },
+    });
+  }
+  state.blockerMeta = {
+    sourceAgent: "tester",
+    sourcePhase: "TEST",
+    sourceAttempt: 1,
+    kind: "quality_gate_blocked",
+  };
+  const definition = await loadConfig(cwd);
+  state.teamConfigPath = definition.path;
+  state.teamConfigHash = definition.configHash;
+  state.semanticConfigHash = definition.semanticConfigHash;
+  state.agentPromptHashes = definition.agentPromptHashes;
+  state.driftConfigSnapshot = definition.config;
+  const store = new StateStore(cwd);
+  await store.save(state);
+  const recovered = await store.load(state.id);
+  const plan = await getWorkflowRecoveryPlan(recovered, cwd);
+  assert.equal(plan.kind, "completed-quality-gate-blocked", plan.reason);
+  assert.ok(
+    plan.actions.some((action) => action.command === "/team-retry tester"),
+  );
+  assert.equal(
+    buildPolicy(await validationApplicability(recovered)).status,
+    "NOT_APPLICABLE",
+  );
+  assert.deepEqual(recovered.results.tester!.validationOutcomes, [
+    fixture.historicalBuildOutcome,
+  ]);
+  const historicalExecution = structuredClone(recovered.verifiedCommandResults);
+  const result = (await passingTester().run(
+    "tester",
+    recovered,
+    undefined,
+    undefined,
+    2,
+  )) as any;
+  assert.equal(result.status, "PASS", result.reason);
+  assert.equal(
+    result.validationOutcomes.find(
+      (item: any) => item.validationType === "BUILD",
+    ).applicability,
+    "NOT_APPLICABLE",
+  );
+  assert.deepEqual(
+    recovered.verifiedCommandResults.slice(0, historicalExecution.length),
+    historicalExecution,
+  );
+  recovered.results.tester = result;
+  await store.save(recovered);
+  assert.equal(
+    buildPolicy(await validationApplicability(await store.load(state.id)))
+      .status,
+    "NOT_APPLICABLE",
   );
 });

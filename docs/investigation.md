@@ -1,5 +1,55 @@
 # Investigation and implementation choices
 
+## False explicit build obligation (2026-12-07)
+
+Workflow `4b51915a-b90e-4931-a432-ee0290400572` exposed an earlier branch
+that the runtime-consumer and setup-script fixes below did not address.
+`contractBuildRequirement()` matched `build`, `compile`, or `bundle`, including
+`building`, anywhere in a required Contract field. `requiredChanges[0]` said
+“before building the response”, so `requiredField` alone established an explicit
+build gate. The evidence then replaced that text with the invented statement
+“Explicitly requires build verification.” `buildApplicability()` returned this
+higher-priority decision before considering the correctly computed `UNRELATED`
+task relevance. Discovery and Composer setup references were not the source of
+this false explicit requirement.
+
+Contract evidence now requires an instruction targeting the exact command or a
+build validation, or a required build result. Generic implementation/test field
+membership supplies no validation intent. The evidence records a bounded excerpt
+of the matching clause and its actual Contract reference. Negation is evaluated
+per clause; negating a task-specific build does not waive an authoritative CI or
+configured gate. The parser recognizes explicit English validation instructions;
+it is not a general natural-language interpreter.
+
+The shared applicability decision is recomputed by required-command execution,
+Tester gate aggregation, and recovery planning. Its precedence is:
+
+1. Explicit workflow quality-gate configuration.
+2. A supported explicit Contract build instruction/result requirement.
+3. An exact checked-in CI invocation, then verified test/CI script invocation.
+4. Existing authoritative native framework/compiler rules.
+5. Task scope affecting build inputs/configuration or a detected runtime consumer.
+6. An unaffected runtime consumer gives `NOT_APPLICABLE`; its mere presence is
+   not a gate. Setup/development/build-script references do not establish gates.
+7. Unresolved deployment/script/runtime dependencies remain `AMBIGUOUS` and
+   block. Otherwise an unrelated backend task with a recognized asset build is
+   `NOT_APPLICABLE`; insufficient scope or an unidentified build stays ambiguous.
+
+Relevant source/configuration paths use the existing task-relevance assessment
+once, including when no runtime consumer is detected. The redundant Laravel-only
+frontend fallback was removed. Source directories such as `src/` and `projects/`
+alone no longer identify frontend inputs (for example `src/api/address.py`).
+Existing compiler/framework gates are retained. The existing bounded path/asset
+analysis remains conservative; this is not a new general dependency graph.
+
+`tests/fixtures/backend-response-build-contract.json` preserves the reported
+Contract and false historical assessment. Regression tests exercise discovery,
+selection, host Tester aggregation, missing-tool classification, real state
+save/load, and recovery planning. Historical outcomes are readable and unchanged;
+new assessments do not rewrite history or report a failed build as passing.
+Command identity, authorization, sandbox execution, repository/configuration
+freshness, cancellation, and Tester correction routing are unchanged.
+
 ## Explainable validation applicability follow-up (2026-10-28)
 
 The remaining Laravel/Vite regression was in
