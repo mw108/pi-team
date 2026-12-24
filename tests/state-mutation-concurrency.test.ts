@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { WorkflowEngine } from "../src/workflow/engine.ts";
+import { WorkflowEngine } from "./engine.ts";
 import { block, validateState } from "../src/workflow/state.ts";
 import { getWorkflowRecoveryPlan } from "../src/workflow/recovery.ts";
 import { FixtureRunner, config, output, repository } from "./helpers.ts";

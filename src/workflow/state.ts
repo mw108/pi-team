@@ -1,6 +1,6 @@
 import { executionIdentitySchema } from "./execution-identity.ts";
 import { z } from "zod";
-import { randomUUID } from "node:crypto";
+import { randomUUID, createHash } from "node:crypto";
 import {
   configSchema,
   commandSchema,
@@ -58,6 +58,7 @@ export const approvalSchema = z.object({
     "pentestContractClarification",
     "credentialFinding",
     "technicalRecovery",
+    "implementationScope",
   ]),
   title: z.string(),
   prompt: z.string(),
@@ -72,6 +73,8 @@ import {
   parseResult,
   questionSchema,
   pentestSchema,
+  contractSchema,
+  securityFindingSchema,
   persistedTestSchema,
   type WorkflowResults,
 } from "../agents/schemas.ts";
@@ -106,6 +109,7 @@ export const securityRiskReviewSchema = z.object({
       id: z.string(),
       classification: z.literal("ACCEPTED_RISK"),
       evidence: z.string(),
+      subjectHash: z.string().optional(),
     }),
   ),
   resultHash: z.string().regex(/^[a-f0-9]{64}$/),
@@ -255,6 +259,68 @@ export const stateSchema = z.object({
   id: z.string().uuid(),
   cwd: z.string(),
   task: z.string().min(1),
+  originalTask: z.string().min(1).optional(),
+  originalTaskHash: z.string().optional(),
+  scopeApprovalRequest: z
+    .object({ contractHash: z.string(), originalTaskHash: z.string() })
+    .optional(),
+  scopeApprovals: z
+    .array(
+      z.object({
+        contractHash: z.string(),
+        contract: contractSchema,
+        originalTaskHash: z.string(),
+        approvedAt: z.string().datetime(),
+      }),
+    )
+    .default([]),
+  securityFindingHistory: z
+    .array(
+      z.object({
+        identity: z.string(),
+        evidenceHash: z.string(),
+        status: z.enum(["OPEN", "RESOLVED", "ACCEPTED_RISK"]),
+        finding: securityFindingSchema,
+        statusEvidence: z.string().optional(),
+        at: z.string().datetime(),
+        reviewAttempt: z.number().int().positive().optional(),
+      }),
+    )
+    .default([]),
+  acceptedSecurityRisks: z
+    .array(
+      z.object({
+        identity: z.string(),
+        evidenceHash: z.string(),
+        acceptedAt: z.string().datetime(),
+      }),
+    )
+    .default([]),
+  managedFindings: z
+    .object({
+      contentHash: z.string(),
+      commitContent: z.string().optional(),
+      ids: z.array(z.string()),
+      transitions: z.array(
+        z.object({
+          before: repositorySnapshotSchema,
+          after: repositorySnapshotSchema,
+          at: z.string().datetime(),
+        }),
+      ),
+    })
+    .optional(),
+  findingWriteIntent: z
+    .object({
+      before: repositorySnapshotSchema,
+      beforeHash: z.string(),
+      commitContent: z.string().optional(),
+      content: z.string(),
+      contentHash: z.string(),
+      ids: z.array(z.string()),
+      gateHashes: z.record(z.string()).optional(),
+    })
+    .optional(),
   requirements: z.array(z.string()),
   phase: z.enum(phases),
   config: configSchema,
@@ -635,6 +701,7 @@ export const stateSchema = z.object({
       files: z.array(z.string()),
       message: z.string(),
       hashes: z.record(z.string()),
+      managedReportContent: z.string().optional(),
     })
     .optional(),
   commitSelection: z
@@ -782,6 +849,23 @@ function migrateState(value: unknown): unknown {
 }
 export function validateState(value: unknown): WorkflowState {
   const state = stateSchema.parse(migrateState(value));
+  state.originalTask ??= state.task;
+  const taskHash = createHash("sha256")
+    .update(state.originalTask)
+    .digest("hex");
+  if (state.originalTaskHash && state.originalTaskHash !== taskHash)
+    throw new Error("Original task boundary integrity mismatch");
+  state.originalTaskHash ??= taskHash;
+  for (const approval of state.scopeApprovals) {
+    if (
+      approval.originalTaskHash !== taskHash ||
+      approval.contractHash !==
+        createHash("sha256")
+          .update(JSON.stringify(approval.contract))
+          .digest("hex")
+    )
+      throw new Error("Implementation scope approval integrity mismatch");
+  }
   const executionIds = new Set<string>();
   const executionAttempts = new Set<string>();
   for (const execution of state.executions) {
@@ -997,6 +1081,11 @@ export function newState(
     id: randomUUID(),
     cwd,
     task,
+    originalTask: task,
+    originalTaskHash: createHash("sha256").update(task).digest("hex"),
+    scopeApprovals: [],
+    securityFindingHistory: [],
+    acceptedSecurityRisks: [],
     requirements: [],
     phase: "ORCHESTRATE",
     config,

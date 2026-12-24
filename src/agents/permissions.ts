@@ -139,6 +139,11 @@ export function effectiveContractAuthorization(
   context: ContractAuthorizationContext = {},
 ): ContractAuthorizationResult {
   const identity = policyPath(path);
+  if (identity === "findings.md")
+    return {
+      allowed: false,
+      reason: "FINDINGS.md is reserved for host finding persistence",
+    };
   const start = baselineHash(context.implementationStartHashes, path);
   const originalCreate = contract?.filesToCreate.some(
     (candidate) => policyPath(candidate) === identity,
@@ -204,6 +209,7 @@ export function isWorkflowContractOperationAllowed(
   operation: ContractOperation,
   context: ContractAuthorizationContext = {},
 ): boolean {
+  if (policyPath(path) === "findings.md") return false;
   return effectiveContractAuthorization(
     contract,
     approvals,
@@ -220,6 +226,7 @@ export function workflowScopePaths(s: WorkflowState): string[] {
         s.workflowApprovedContractPaths,
       ),
       ...s.completedOneShotContractPaths,
+      ...(s.managedFindings ? ["FINDINGS.md"] : []),
     ]),
   ];
 }
@@ -436,6 +443,10 @@ export async function checkTool(
       )
         throw new Error("Tester may only modify configured test paths");
     }
+    if (policyPath(path) === "findings.md")
+      throw new Error(
+        "FINDINGS.md may only be modified by host finding persistence",
+      );
     const authorization = effectiveContractAuthorization(
       contract,
       dirtyPolicy?.workflowContractApprovals ?? [],

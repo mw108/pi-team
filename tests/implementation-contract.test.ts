@@ -13,7 +13,7 @@ import {
   FixtureRunner,
   output,
 } from "./helpers.ts";
-import { WorkflowEngine } from "../src/workflow/engine.ts";
+import { WorkflowEngine } from "./engine.ts";
 
 const requirement = (action: string, file?: string, extra = {}) => ({
   description: "Failure is covered",
@@ -291,7 +291,8 @@ test("sensitive contract pauses before Implementor and records exact approval", 
   assert.equal(state.pendingApproval?.kind, "sensitivePaths");
   assert.match(state.pendingApproval.prompt, /package\.json/);
   assert.equal(implementations, 0);
-  (engine.ui as any).approve = async () => ["allow"];
+  (engine.ui as any).approve = async (request: any) =>
+    request.kind === "implementationScope" ? ["approve"] : ["allow"];
   await engine.run(state);
   assert.deepEqual(state.approvedSensitivePaths, ["package.json"]);
   assert.equal(implementations, 1);

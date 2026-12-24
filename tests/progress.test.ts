@@ -18,7 +18,7 @@ import {
 } from "../src/ui/progress.ts";
 import { fix } from "../src/workflow/router.ts";
 import { formatToolActivity } from "../src/ui/activity.ts";
-import { WorkflowEngine } from "../src/workflow/engine.ts";
+import { WorkflowEngine } from "./engine.ts";
 import type { Role } from "../src/agents/schemas.ts";
 import teamExtension from "../src/index.ts";
 import { PiRunner } from "../src/agents/runner.ts";

@@ -7,7 +7,7 @@ import {
 } from "../src/agents/error-message.ts";
 import { AgentDoomLoopError } from "../src/agents/errors.ts";
 import { repository, config, FixtureRunner } from "./helpers.ts";
-import { WorkflowEngine } from "../src/workflow/engine.ts";
+import { WorkflowEngine } from "./engine.ts";
 import teamExtension from "../src/index.ts";
 
 test("error display uses message once and retains typed errors", () => {

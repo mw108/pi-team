@@ -1,3 +1,7 @@
+import {
+  acceptedSecurityFinding,
+  findingEvidenceHash,
+} from "../workflow/security-scope.ts";
 import type { Role } from "./schemas.ts";
 import type { WorkflowState } from "../workflow/state.ts";
 import { providerDiff } from "../workflow/git.ts";
@@ -33,7 +37,13 @@ export async function contextFor(
         : {}),
     });
   const context: Record<string, unknown> = {
-    task: s.task,
+    task: s.originalTask ?? s.task,
+    originalTaskBoundary: {
+      request: s.originalTask ?? s.task,
+      approvedContracts: s.scopeApprovals,
+      instruction:
+        "Only original requirements, necessary implementation dependencies, and explicit user scope extensions authorize implementation. Recommendations and historical security findings never broaden scope.",
+    },
     requirements: s.requirements,
     answers: s.answers,
     workflowPosition: {
@@ -64,12 +74,7 @@ export async function contextFor(
         "Researcher inspects repository files, source, tests and instructions",
     };
   if (role === "researcher") {
-    copy(
-      "previous_researcher",
-      "previous_codeReviewer",
-      "previous_securityReviewer",
-      "previous_tester",
-    );
+    copy("previous_researcher", "previous_codeReviewer", "previous_tester");
     if (s.answers.some((answer) => answer.sourceAgent === "researcher"))
       context.researchClarification = {
         instruction:
@@ -88,13 +93,7 @@ export async function contextFor(
       await packageManagerContractGuidance(s);
   }
   if (role === "implementor")
-    copy(
-      "reviewer",
-      "researcher",
-      "previous_codeReviewer",
-      "previous_securityReviewer",
-      "previous_tester",
-    );
+    copy("reviewer", "researcher", "previous_codeReviewer", "previous_tester");
   if (role === "implementor" && s.manualRetry?.agent === "implementor")
     context.manualRetry = {
       instruction:
@@ -134,6 +133,50 @@ export async function contextFor(
         instruction:
           "A skipped or limited Pentest is not a successful Pentest. Independently review the current code, classify every preserved finding, account for unverified checks, and require remediation for confirmed vulnerabilities.",
       };
+  }
+  if (
+    ["researcher", "implementor"].includes(role) &&
+    s.results.previous_securityReviewer
+  ) {
+    context.authorizedSecurityRemediation = [
+      ...s.results.previous_securityReviewer.findings,
+      ...(s.results.previous_securityReviewer.additionalFindings ?? []),
+    ]
+      .map((f) => ({
+        ...f,
+        details:
+          f.details ??
+          s.securityFindingHistory.findLast(
+            (h) =>
+              h.finding.id === f.id &&
+              h.evidenceHash ===
+                findingEvidenceHash(
+                  { ...f, details: f.details ?? h.finding.details },
+                  s,
+                ),
+          )?.finding.details,
+      }))
+      .filter(
+        (f) =>
+          ["INTRODUCED", "REGRESSION", "MATERIALLY_WORSENED"].includes(
+            f.attribution ?? "",
+          ) &&
+          f.classification === "CONFIRMED" &&
+          !acceptedSecurityFinding(s, f),
+      );
+  }
+  if (["pentester", "securityReviewer"].includes(role)) {
+    context.currentFindingIds =
+      role === "securityReviewer"
+        ? (s.results.pentester?.findings.map((f) => f.id) ?? [])
+        : [];
+    context.historicalSecurityFindings = s.securityFindingHistory;
+    context.securityAttribution = {
+      baselineHead: s.baseline.head,
+      baselineDirtyPaths: s.baseline.dirtyPaths,
+      instruction:
+        "Compare baseline git blobs and current file SHA-256 hashes for affected execution paths. Supply attribution and attributionEvidence (baselineHead, paths with path/baselineHash/currentHash, comparison, scopeReason, optional designReason). Uncertain causality is UNDETERMINED. PRE_EXISTING_UNRELATED is documentation only, regardless of severity. MATERIALLY_WORSENED requires demonstrated causality. Classify each currentFindingId exactly once; historical findings belong only in historicalUpdates. Independently discovered new findings belong in additionalFindings with full details (a Pentest finding object) and matching IDs; never drop them to match the current ID set. Supply a stableId representing the vulnerability across retries, even if its title changes. FIX_DESIGN requires a genuine architectural decision and designReason explaining why FIX_LOCAL is insufficient.",
+    };
   }
   if (role === "pentester")
     context.localHttpPolicy = {
@@ -182,6 +225,7 @@ export async function contextFor(
   if (role === "commitAgent") {
     copy("codeReviewer", "securityReviewer", "tester");
     if (!s.commitSelection) throw new Error("Host commit selection is missing");
+    context.managedFindings = s.managedFindings;
     context.authoritativeCommitPaths = s.commitSelection.commitPaths;
     context.excludedCommitPaths = s.commitSelection.excludedPaths;
     context.commitPathClassifications = s.commitSelection.classifications;

@@ -343,8 +343,8 @@ export type RecoveryAction = {
 export type QualityGateBlocker =
   | {
       kind: "owned";
-      agent: "tester" | "pentester";
-      phase: "TEST" | "PENTEST";
+      agent: "tester" | "pentester" | "securityReviewer";
+      phase: "TEST" | "PENTEST" | "SECURITY_REVIEW";
       attempt: number;
     }
   | { kind: "ambiguous"; reason: string };
@@ -361,12 +361,20 @@ export function classifyQualityGateBlocker(
     state.results.tester.status !== "BLOCKED" &&
     state.blocker ===
       "Testing blocked: Tester result lacks consistent, verified remediation evidence";
-  const candidates = (["tester", "pentester"] as const).filter(
+  const candidates = (
+    ["tester", "pentester", "securityReviewer"] as const
+  ).filter(
     (agent) =>
-      state.results[agent]?.status === "BLOCKED" ||
+      (agent !== "securityReviewer" &&
+        state.results[agent]?.status === "BLOCKED") ||
       (meta?.kind === "quality_gate_blocked" &&
         meta.sourceAgent === agent &&
-        meta.sourcePhase === (agent === "tester" ? "TEST" : "PENTEST")) ||
+        meta.sourcePhase ===
+          (agent === "tester"
+            ? "TEST"
+            : agent === "pentester"
+              ? "PENTEST"
+              : "SECURITY_REVIEW")) ||
       (agent === "tester" && legacyTesterConsistencyBlock),
   );
   if (!candidates.length) return undefined;
@@ -376,7 +384,12 @@ export function classifyQualityGateBlocker(
       reason: "Multiple blocked quality gate results exist.",
     };
   const agent = candidates[0];
-  const phase = agent === "tester" ? "TEST" : "PENTEST";
+  const phase =
+    agent === "tester"
+      ? "TEST"
+      : agent === "pentester"
+        ? "PENTEST"
+        : "SECURITY_REVIEW";
   const expected =
     agent === "tester"
       ? `Testing blocked: ${state.results.tester?.reason ?? "Required validation could not run"}`
@@ -1040,7 +1053,7 @@ async function planWorkflowRecovery(
                 item.afterSnapshotId === currentRepository.id &&
                 item.attribution === "OBSERVED",
             );
-            if (evidence)
+            if (evidence && gateBlocker.agent !== "securityReviewer")
               return {
                 kind: "attributable-quality-gate-drift",
                 agentId: gateBlocker.agent,

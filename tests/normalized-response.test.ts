@@ -10,7 +10,7 @@ import type { ModelRuntime } from "@earendil-works/pi-coding-agent";
 import { configureNetworkRetry } from "../src/agents/network-retry.ts";
 import { normalizedResponseForLog } from "../src/agents/normalized-response.ts";
 import type { AgentRunner } from "../src/agents/runner.ts";
-import { WorkflowEngine } from "../src/workflow/engine.ts";
+import { WorkflowEngine } from "./engine.ts";
 import { AgentLogStore } from "../src/workflow/agent-logs.ts";
 import { config, output, repository } from "./helpers.ts";
 

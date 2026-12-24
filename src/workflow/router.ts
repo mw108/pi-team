@@ -1,3 +1,10 @@
+import {
+  securityFindings,
+  acceptedSecurityFinding,
+  assertAdditionalFindingSet,
+  assertCurrentFindingSet,
+  securityDisposition,
+} from "./security-scope.ts";
 import { block, record, type WorkflowState, type Phase } from "./state.ts";
 import { pentestSchema, type Role } from "../agents/schemas.ts";
 import { enforcePentestPolicy } from "./pentest-policy.ts";
@@ -421,20 +428,62 @@ export function transition(s: WorkflowState) {
         block(s, "Security review requires the enabled Pentest result");
         break;
       }
-      const expected = s.config.qualityGates.pentest.enabled
-        ? pentest?.findings.map((f) => f.id).sort()
-        : undefined;
-      const actual = review.findings.map((f) => f.id).sort();
-      if (expected && JSON.stringify(expected) !== JSON.stringify(actual)) {
+      try {
+        assertCurrentFindingSet(s, review.findings);
+        assertAdditionalFindingSet(s, review);
+      } catch (error) {
+        block(s, String(error));
+        break;
+      }
+      for (const finding of securityFindings(s)) {
+        if (
+          ["CONFIRMED", "ACCEPTED_RISK"].includes(finding.classification) &&
+          !finding.attribution
+        )
+          finding.attribution = "UNDETERMINED";
+      }
+      if (
+        securityFindings(s).some((f) => securityDisposition(f) === "review")
+      ) {
         block(
           s,
-          "Security review must classify every pentest finding exactly once",
+          "Security finding attribution is UNDETERMINED or lacks baseline comparison; targeted attribution review required",
+          (() => {
+            const attempt = s.history.findLast(
+              (e) =>
+                e.event === "agent_attempt_started" &&
+                e.meta?.agent === "securityReviewer",
+            )?.meta?.attempt;
+            return attempt
+              ? {
+                  kind: "quality_gate_blocked" as const,
+                  sourceAgent: "securityReviewer" as const,
+                  sourcePhase: "SECURITY_REVIEW" as const,
+                  sourceAttempt: attempt,
+                }
+              : undefined;
+          })(),
         );
         break;
       }
-      const confirmed = review.findings.filter(
-        (f) => f.classification === "CONFIRMED",
+      const confirmed = securityFindings(s).filter(
+        (f) =>
+          f.classification === "CONFIRMED" &&
+          securityDisposition(f) === "remediate" &&
+          !acceptedSecurityFinding(s, f),
       );
+      if (
+        confirmed.some(
+          (f) =>
+            f.route === "FIX_DESIGN" && !f.attributionEvidence?.designReason,
+        )
+      ) {
+        block(
+          s,
+          "FIX_DESIGN requires a demonstrated need for design reconsideration",
+        );
+        break;
+      }
       if (confirmed.some((f) => !f.route)) {
         block(s, "Confirmed findings require a fix route");
         break;

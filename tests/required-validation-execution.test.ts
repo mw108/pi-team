@@ -582,7 +582,7 @@ test("supplemental Vitest initialization failures neither replace nor block requ
 });
 
 test("manual engine Tester retry replaces persisted environment evidence without rerunning upstream roles", async (t) => {
-  const { WorkflowEngine } = await import("../src/workflow/engine.ts");
+  const { WorkflowEngine } = await import("./engine.ts");
   const { FixtureRunner } = await import("./helpers.ts");
   const cwd = await repository();
   t.after(() => rm(cwd, { recursive: true, force: true }));

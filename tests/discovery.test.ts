@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { discoverCommands, effectiveConfig } from "../src/agents/discovery.ts";
 import { execute, commandTool } from "../src/agents/commands.ts";
 import { commandSchema } from "../src/config/schema.ts";
-import { WorkflowEngine } from "../src/workflow/engine.ts";
+import { WorkflowEngine } from "./engine.ts";
 import { repository, config, FixtureRunner } from "./helpers.ts";
 const ui = { progress: () => {}, ask: async () => undefined };
 async function discoveredFixture() {

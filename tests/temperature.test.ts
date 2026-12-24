@@ -8,7 +8,7 @@ import { loadConfig } from "../src/config/loader.ts";
 import { teamRoot } from "../src/config/project.ts";
 import { newState, validateState } from "../src/workflow/state.ts";
 import { baseline } from "../src/workflow/git.ts";
-import { WorkflowEngine } from "../src/workflow/engine.ts";
+import { WorkflowEngine } from "./engine.ts";
 import { doctor } from "../src/integrations/doctor.ts";
 import { configureAgentSampling } from "../src/agents/sampling.ts";
 import { config, repository, FixtureRunner } from "./helpers.ts";

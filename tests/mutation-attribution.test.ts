@@ -13,7 +13,7 @@ import {
   hashes,
 } from "../src/workflow/git.ts";
 import { newState, validateState } from "../src/workflow/state.ts";
-import { WorkflowEngine } from "../src/workflow/engine.ts";
+import { WorkflowEngine } from "./engine.ts";
 import {
   config,
   contract,

@@ -1,3 +1,7 @@
+import {
+  assertCurrentFindingSet,
+  assertAdditionalFindingSet,
+} from "../workflow/security-scope.ts";
 import { executionContext } from "../workflow/execution-identity.ts";
 import {
   createAgentSession,
@@ -1180,7 +1184,9 @@ export class PiRunner implements AgentRunner {
       let lastOutputFailureType: ModelSchemaRepairEvent["failureType"] =
         "schema";
       const maxSchemaRepairAttempts =
-        state.config.workflow.maxSchemaRepairAttempts;
+        role === "securityReviewer"
+          ? state.config.workflow.maxSchemaRepairAttempts || 2
+          : state.config.workflow.maxSchemaRepairAttempts;
       const parseFinal = () => {
         const text = session.getLastAssistantText() ?? "";
         const trimmed = text.trimStart();
@@ -1203,6 +1209,7 @@ export class PiRunner implements AgentRunner {
           onLocalRepair: schemaRepair,
         });
       };
+      const discoveredSecurityIds = new Set<string>();
       const validateFinal = async () => {
         while (true) {
           try {
@@ -1221,6 +1228,55 @@ export class PiRunner implements AgentRunner {
                   ),
                   false,
                   redactVisibleText(String(error)).slice(0, 1500),
+                );
+              }
+            }
+            if (
+              role === "securityReviewer" &&
+              result.type !== "QUESTION_REQUEST"
+            ) {
+              try {
+                const historicalIds = new Set([
+                  ...state.securityFindingHistory.map((h) => h.finding.id),
+                  ...(
+                    state.results.previous_securityReviewer?.findings ?? []
+                  ).map((f) => f.id),
+                  ...(state.results.previous_pentester?.findings ?? []).map(
+                    (f) => f.id,
+                  ),
+                ]);
+                const supplied = [
+                  ...result.findings,
+                  ...(result.additionalFindings ?? []),
+                ];
+                for (const finding of supplied) {
+                  if (
+                    ["CONFIRMED", "ACCEPTED_RISK"].includes(
+                      finding.classification,
+                    ) &&
+                    !historicalIds.has(finding.id)
+                  )
+                    discoveredSecurityIds.add(finding.id);
+                }
+                const suppliedIds = new Set(supplied.map((f) => f.id));
+                const missing = [...discoveredSecurityIds].filter(
+                  (id) => !suppliedIds.has(id),
+                );
+                if (missing.length)
+                  throw new Error(
+                    `Previously discovered security findings must not be discarded during output repair: ${JSON.stringify(missing)}. Preserve independent discoveries in additionalFindings with full details, or retain them in the current finding set when Pentest is disabled.`,
+                  );
+                assertCurrentFindingSet(state, result.findings);
+                assertAdditionalFindingSet(state, result);
+              } catch (error) {
+                throw new AgentOutputError(
+                  "schema",
+                  role,
+                  redactVisibleText(
+                    (session.getLastAssistantText() ?? "").slice(0, 2048),
+                  ),
+                  false,
+                  String(error),
                 );
               }
             }

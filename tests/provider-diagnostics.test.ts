@@ -20,7 +20,7 @@ import {
   type ProviderRequestEvent,
 } from "../src/agents/network-retry.ts";
 import { config, repository } from "./helpers.ts";
-import { WorkflowEngine } from "../src/workflow/engine.ts";
+import { WorkflowEngine } from "./engine.ts";
 import { AgentLogStore } from "../src/workflow/agent-logs.ts";
 import { renderProgress } from "../src/ui/progress.ts";
 import type { AgentRunner } from "../src/agents/runner.ts";

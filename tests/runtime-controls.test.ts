@@ -8,7 +8,7 @@ import { ActiveSessionRegistry } from "../src/agents/active-sessions.ts";
 import { AgentAbortedByUserError } from "../src/agents/errors.ts";
 import { PiRunner, type AgentRunner } from "../src/agents/runner.ts";
 import type { Role } from "../src/agents/schemas.ts";
-import { WorkflowEngine } from "../src/workflow/engine.ts";
+import { WorkflowEngine } from "./engine.ts";
 import {
   output,
   repository,

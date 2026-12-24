@@ -5,7 +5,7 @@ import {
   type AgentTimeoutEvent,
 } from "../src/agents/agent-timeout.ts";
 import { PiRunner } from "../src/agents/runner.ts";
-import { WorkflowEngine } from "../src/workflow/engine.ts";
+import { WorkflowEngine } from "./engine.ts";
 import { FixtureRunner, config, output, repository } from "./helpers.ts";
 
 class FakeClock {

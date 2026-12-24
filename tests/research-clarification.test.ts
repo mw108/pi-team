@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { access } from "node:fs/promises";
-import { WorkflowEngine } from "../src/workflow/engine.ts";
+import { WorkflowEngine } from "./engine.ts";
 import { config, FixtureRunner, repository, research } from "./helpers.ts";
 import { renderProgress } from "../src/ui/progress.ts";
 import { contextFor } from "../src/agents/context.ts";

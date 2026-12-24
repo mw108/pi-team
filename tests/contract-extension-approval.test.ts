@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFile, unlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { WorkflowEngine } from "../src/workflow/engine.ts";
+import { WorkflowEngine } from "./engine.ts";
 import { git, unexpectedWorkflowChanges } from "../src/workflow/git.ts";
 import { packageManagerContractGuidance } from "../src/workflow/package-manager.ts";
 import {

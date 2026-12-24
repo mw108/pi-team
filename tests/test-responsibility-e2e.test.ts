@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFile, writeFile, mkdir } from "node:fs/promises";
 import { join } from "node:path";
-import { WorkflowEngine } from "../src/workflow/engine.ts";
+import { WorkflowEngine } from "./engine.ts";
 import { contextFor } from "../src/agents/context.ts";
 import { checkTool } from "../src/agents/permissions.ts";
 import { git } from "../src/workflow/git.ts";

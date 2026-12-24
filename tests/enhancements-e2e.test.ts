@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { WorkflowEngine } from "../src/workflow/engine.ts";
+import { WorkflowEngine } from "./engine.ts";
 import { localHttpTool } from "../src/agents/http.ts";
 import { config, repository, FixtureRunner } from "./helpers.ts";
 import { git, head } from "../src/workflow/git.ts";

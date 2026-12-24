@@ -1,4 +1,16 @@
 import {
+  securityFindings,
+  acceptedSecurityFinding,
+  recordSecurityHistory,
+  recordHistoricalStatusUpdates,
+  rememberAcceptedSecurityRisks,
+  scopeApproved,
+  digest,
+  validateSecurityAttribution,
+  securityDisposition,
+} from "./security-scope.ts";
+import { persistManagedFindings } from "./managed-findings.ts";
+import {
   runWithExecutionContext,
   captureProcessIdentity,
   inspectExecution,
@@ -130,6 +142,7 @@ import {
   pentestUnavailableResultHash,
 } from "./pentest-unavailability.ts";
 import {
+  restoreAcceptedSecurityRiskReview,
   currentSecurityRiskReview,
   isLegacySecurityRiskBlock,
   matchingSecurityRiskReview,
@@ -1331,8 +1344,11 @@ export class WorkflowEngine {
     if (state.phase === "BLOCKED") {
       const gateOwnership = classifyQualityGateBlocker(state);
       const qualityGateRetryCandidate =
-        (role === "tester" || role === "pentester") &&
-        (state.results[role]?.status === "BLOCKED" ||
+        (role === "tester" ||
+          role === "pentester" ||
+          role === "securityReviewer") &&
+        ((role !== "securityReviewer" &&
+          state.results[role]?.status === "BLOCKED") ||
           (gateOwnership?.kind === "owned" && gateOwnership.agent === role));
       if (qualityGateRetryCandidate && this.sessions.list(state.id).length)
         throw new Error(
@@ -1621,6 +1637,18 @@ export class WorkflowEngine {
       throw new Error(
         `Cannot rewind ${label} (${role}) after implementation; inspect repository changes and start a new workflow.`,
       );
+    const pendingSource =
+      state.pendingQuestion?.sourceAgent ??
+      (state.resumePhase ? phaseRoles[state.resumePhase]?.[0] : undefined);
+    if (
+      state.pendingQuestion &&
+      pendingSource &&
+      this.dependentRoles(role).includes(pendingSource)
+    ) {
+      record(state, "downstream_question_invalidated", pendingSource);
+      delete state.pendingQuestion;
+      delete state.resumePhase;
+    }
     state.phase = phase;
     delete state.blocker;
     if (
@@ -1739,8 +1767,11 @@ export class WorkflowEngine {
           state.results.codeReviewer?.status === "APPROVED",
         securityReview:
           !!state.results.securityReviewer &&
-          state.results.securityReviewer.findings.every(
-            (finding) => finding.classification !== "CONFIRMED",
+          securityFindings(state).every(
+            (finding) =>
+              finding.classification !== "CONFIRMED" ||
+              securityDisposition(finding) === "document" ||
+              acceptedSecurityFinding(state, finding),
           ),
         testing:
           !state.config.qualityGates.testing.enabled ||
@@ -1918,6 +1949,10 @@ export class WorkflowEngine {
     authoritative = s,
     manualStart = false,
   ) {
+    if (role === "implementor" && !scopeApproved(s))
+      throw new Error(
+        "Implementation requires an explicitly approved Contract within the original task boundary",
+      );
     if (this.persistenceFailure) throw this.persistenceFailure;
     let failures = 0;
     let automaticRetries = 0;
@@ -3697,6 +3732,12 @@ export class WorkflowEngine {
         this.ui.progress(s);
         return s;
       }
+      if (s.findingWriteIntent)
+        await persistManagedFindings(
+          s,
+          () => this.store.save(s),
+          () => this.store.assertLockOwner(),
+        );
       await this.recover(s);
       if (
         (["TEST", "COMMIT", "REPORT"] as Phase[]).includes(s.phase) &&
@@ -3737,6 +3778,7 @@ export class WorkflowEngine {
           await this.store.save(s);
           break;
         }
+        restoreAcceptedSecurityRiskReview(s);
         this.ui.progress(s);
         const instructionDrift = await projectInstructionsDrift(
           this.cwd,
@@ -4197,7 +4239,7 @@ export class WorkflowEngine {
           ) {
             const review = s.securityRiskReview;
             if (
-              s.results.securityReviewer?.findings.some(
+              securityFindings(s).some(
                 (finding) => finding.classification === "CONFIRMED",
               )
             ) {
@@ -4286,6 +4328,7 @@ export class WorkflowEngine {
               break;
             }
             review.status = "accepted";
+            rememberAcceptedSecurityRisks(s);
             review.reviewedAt = new Date().toISOString();
             record(s, "security_risk_review_accepted", "", {
               agent: "securityReviewer",
@@ -4338,7 +4381,10 @@ export class WorkflowEngine {
             continue;
           }
           if (s.pendingApproval) {
-            if (s.questionCount >= s.config.workflow.maxQuestions) {
+            if (
+              s.pendingApproval.kind !== "implementationScope" &&
+              s.questionCount >= s.config.workflow.maxQuestions
+            ) {
               block(s, "User-question limit reached");
               break;
             }
@@ -4355,7 +4401,7 @@ export class WorkflowEngine {
               throw new Error(
                 "Approval contains an unknown or duplicate option",
               );
-            s.questionCount++;
+            if (request.kind !== "implementationScope") s.questionCount++;
             record(
               s,
               "approval_submitted",
@@ -4476,6 +4522,43 @@ export class WorkflowEngine {
               // reconciles this recorded decision exactly once.
               await this.store.save(s);
               continue;
+            } else if (request.kind === "implementationScope") {
+              if (
+                selected.length !== 1 ||
+                !["approve", "abort"].includes(selected[0])
+              )
+                throw new Error(
+                  "Scope approval requires one explicit decision",
+                );
+              if (selected[0] === "abort") s.phase = "ABORTED";
+              else {
+                const contract = contractSchema.parse(s.results.reviewer);
+                s.originalTask ??= s.task;
+                if (
+                  s.scopeApprovalRequest?.contractHash !==
+                    contractIdentity(contract) ||
+                  s.scopeApprovalRequest.originalTaskHash !==
+                    digest(s.originalTask)
+                )
+                  throw new Error(
+                    "Implementation Contract changed while scope approval was pending",
+                  );
+                delete s.scopeApprovalRequest;
+                s.scopeApprovals.push({
+                  contractHash: contractIdentity(contract),
+                  contract,
+                  originalTaskHash: digest(s.originalTask),
+                  approvedAt: new Date().toISOString(),
+                });
+                record(
+                  s,
+                  "user_implementation_scope_approved",
+                  JSON.stringify({
+                    contractHash: contractIdentity(contract),
+                    originalTaskHash: digest(s.originalTask),
+                  }),
+                );
+              }
             } else if (request.kind === "technicalRecovery") {
               if (
                 selected.length !== 1 ||
@@ -4761,6 +4844,7 @@ export class WorkflowEngine {
               s.phase = s.resumePhase ?? "RESEARCH";
             else if (
               (s.phase as Phase) !== "BLOCKED" &&
+              (s.phase as Phase) !== "ABORTED" &&
               request.kind !== "configDrift"
             )
               s.phase = s.resumePhase ?? "RESEARCH";
@@ -4897,6 +4981,38 @@ export class WorkflowEngine {
           }
           s.pentestCycle++;
         }
+        if (s.phase === "IMPLEMENT" && !scopeApproved(s)) {
+          const contract = contractSchema.parse(s.results.reviewer);
+          s.scopeApprovalRequest = {
+            contractHash: contractIdentity(contract),
+            originalTaskHash: digest(s.originalTask ?? s.task),
+          };
+          await this.requestApproval(s, {
+            kind: "implementationScope",
+            title: "Approve implementation scope",
+            prompt: `Original user request (authoritative boundary):\n${s.originalTask ?? s.task}\n\nProposed Implementation Contract:\n${JSON.stringify(contract, null, 2)}\n\nApprove only changes satisfying the request, necessary dependencies, or explicit user scope extensions. Agent recommendations do not authorize additional work. Approval binds this exact Contract; later revisions require approval again.`,
+            options: [
+              {
+                value: "approve",
+                label: "Approve exact scope",
+                description:
+                  "Authorize this Contract and record the user decision",
+              },
+              {
+                value: "abort",
+                label: "Stop",
+                description: "Preserve repository and workflow evidence",
+              },
+            ],
+          });
+          continue;
+        }
+        if (s.findingWriteIntent)
+          await persistManagedFindings(
+            s,
+            () => this.store.save(s),
+            () => this.store.assertLockOwner(),
+          );
         // Bind all quality gates to the same file contents. Commands may produce output,
         // but any source change invalidates review rather than silently passing to commit.
         if (
@@ -5628,6 +5744,22 @@ export class WorkflowEngine {
         }
         // Preserve the host's pre-implementation hashes through COMMIT so
         // ignored local-only changes can be reported without agent claims.
+        if (s.phase === "SECURITY_REVIEW") {
+          await validateSecurityAttribution(s);
+          recordHistoricalStatusUpdates(s);
+          recordSecurityHistory(s);
+          if (
+            securityFindings(s).some(
+              (f) => securityDisposition(f) === "document",
+            ) ||
+            s.results.securityReviewer?.historicalUpdates?.length
+          )
+            await persistManagedFindings(
+              s,
+              () => this.store.save(s),
+              () => this.store.assertLockOwner(),
+            );
+        }
         transition(s);
         record(s, "phase_completed");
         await this.store.save(s);

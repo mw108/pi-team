@@ -30,7 +30,7 @@ import {
   type ProviderRequestEvent,
 } from "../src/agents/network-retry.ts";
 import { PiRunner } from "../src/agents/runner.ts";
-import { WorkflowEngine } from "../src/workflow/engine.ts";
+import { WorkflowEngine } from "./engine.ts";
 import { AgentLogStore } from "../src/workflow/agent-logs.ts";
 import { ProgressRuntime } from "../src/ui/runtime.ts";
 import { renderProgress } from "../src/ui/progress.ts";

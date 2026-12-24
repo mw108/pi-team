@@ -1,7 +1,7 @@
 /** Controlled subprocess fixture; never loaded by the production extension. */
 import { appendFile } from "node:fs/promises";
 import { join } from "node:path";
-import { WorkflowEngine } from "../../src/workflow/engine.ts";
+import { WorkflowEngine } from "../engine.ts";
 import { execute } from "../../src/agents/commands.ts";
 import {
   executionContext,

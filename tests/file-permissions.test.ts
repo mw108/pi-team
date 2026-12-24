@@ -11,7 +11,7 @@ import { staticCommandMatches } from "../src/agents/command-policy.ts";
 import { commandTool } from "../src/agents/commands.ts";
 import { sanitizeToolResult } from "../src/agents/tool-result.ts";
 import { approvalParams } from "../src/integrations/pi-ask.ts";
-import { WorkflowEngine } from "../src/workflow/engine.ts";
+import { WorkflowEngine } from "./engine.ts";
 import { renderProgress } from "../src/ui/progress.ts";
 import { getWorkflowRecoveryPlan } from "../src/workflow/recovery.ts";
 import { config, contract, FixtureRunner, repository } from "./helpers.ts";

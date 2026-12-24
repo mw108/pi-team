@@ -18,7 +18,7 @@ import { loadConfig } from "../src/config/loader.ts";
 import { projectRoot, teamRoot } from "../src/config/project.ts";
 import { initTeam } from "../src/config/init.ts";
 import { rolePrompt } from "../src/agents/registry.ts";
-import { WorkflowEngine } from "../src/workflow/engine.ts";
+import { WorkflowEngine } from "./engine.ts";
 import { StateStore } from "../src/workflow/persistence.ts";
 import { repository, config, FixtureRunner } from "./helpers.ts";
 import { git, head } from "../src/workflow/git.ts";

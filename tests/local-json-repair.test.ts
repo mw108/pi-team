@@ -13,7 +13,7 @@ import { PiRunner } from "../src/agents/runner.ts";
 import { baseline } from "../src/workflow/git.ts";
 import { newState } from "../src/workflow/state.ts";
 import { config, output, repository } from "./helpers.ts";
-import { WorkflowEngine } from "../src/workflow/engine.ts";
+import { WorkflowEngine } from "./engine.ts";
 import { AgentLogStore } from "../src/workflow/agent-logs.ts";
 
 const orchestrator = output("orchestrator");

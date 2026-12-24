@@ -26,7 +26,7 @@ import { loadConfig } from "../src/config/loader.ts";
 import YAML from "yaml";
 import { renderProgress } from "../src/ui/progress.ts";
 import { isNonCommittablePath } from "../src/workflow/commit-paths.ts";
-import { WorkflowEngine } from "../src/workflow/engine.ts";
+import { WorkflowEngine } from "./engine.ts";
 import { getWorkflowRecoveryPlan } from "../src/workflow/recovery.ts";
 import {
   loadProjectInstructions,

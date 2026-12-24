@@ -16,7 +16,7 @@ import { ProgressRuntime } from "../src/ui/runtime.ts";
 import { renderProgress } from "../src/ui/progress.ts";
 import { newState } from "../src/workflow/state.ts";
 import { config, repository, research } from "./helpers.ts";
-import { WorkflowEngine } from "../src/workflow/engine.ts";
+import { WorkflowEngine } from "./engine.ts";
 import { AgentLogStore } from "../src/workflow/agent-logs.ts";
 import type { AgentRunner } from "../src/agents/runner.ts";
 

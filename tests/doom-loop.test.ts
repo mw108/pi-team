@@ -13,7 +13,7 @@ import {
 } from "@earendil-works/pi-ai";
 import { config } from "./helpers.ts";
 import { repository, output } from "./helpers.ts";
-import { WorkflowEngine } from "../src/workflow/engine.ts";
+import { WorkflowEngine } from "./engine.ts";
 import {
   PiRunner,
   installToolExecutionAccounting,

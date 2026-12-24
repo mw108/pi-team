@@ -11,7 +11,7 @@ import { newState } from "../src/workflow/state.ts";
 import { config, contract, output, repository } from "./helpers.ts";
 import { baseline } from "../src/workflow/git.ts";
 import { AgentOutputError } from "../src/agents/errors.ts";
-import { WorkflowEngine } from "../src/workflow/engine.ts";
+import { WorkflowEngine } from "./engine.ts";
 import { AgentLogStore } from "../src/workflow/agent-logs.ts";
 test("structured results accept valid data and reject invalid routing", () => {
   const reviewed = parseResult("codeReviewer", {

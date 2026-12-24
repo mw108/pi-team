@@ -1,10 +1,11 @@
+import { fixtureAttribution } from "./helpers.ts";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { newState } from "../src/workflow/state.ts";
 import { transition } from "../src/workflow/router.ts";
 import { config, finding } from "./helpers.ts";
 import { repository, FixtureRunner } from "./helpers.ts";
-import { WorkflowEngine } from "../src/workflow/engine.ts";
+import { WorkflowEngine } from "./engine.ts";
 import { baseline, prepareCommit, git } from "../src/workflow/git.ts";
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -422,7 +423,13 @@ for (const route of ["FIX_LOCAL", "FIX_DESIGN"] as const)
     };
     s.results.securityReviewer = {
       findings: [
-        { id: "F1", classification: "CONFIRMED", route, evidence: "Fixture" },
+        {
+          id: "F1",
+          classification: "CONFIRMED",
+          ...fixtureAttribution,
+          route,
+          evidence: "Fixture",
+        },
       ],
       summary: "Fixture",
     };
@@ -451,7 +458,12 @@ test("security reviewer cannot omit findings or accept risks autonomously", () =
   };
   t.results.securityReviewer = {
     findings: [
-      { id: "F1", classification: "ACCEPTED_RISK", evidence: "Fixture" },
+      {
+        id: "F1",
+        classification: "ACCEPTED_RISK",
+        ...fixtureAttribution,
+        evidence: "Fixture",
+      },
     ],
     summary: "Fixture",
   };

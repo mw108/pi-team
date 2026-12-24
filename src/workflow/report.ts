@@ -1,3 +1,10 @@
+import {
+  securityFindings,
+  acceptedSecurityFinding,
+  findingIdentity,
+  findingOrigin,
+  securityDisposition,
+} from "./security-scope.ts";
 import { completionReportSchema, roles, type Role } from "../agents/schemas.ts";
 import { getAgentDisplayName } from "../ui/agent-name.ts";
 import { dirtyPaths } from "./git.ts";
@@ -25,6 +32,17 @@ export interface ValidationCommandResult {
 export interface CompletionReportInput {
   workflowId: string;
   task: string;
+  managedSecurityFindings?: {
+    path: "FINDINGS.md";
+    contentHash: string;
+    findings: {
+      id: string;
+      identity: string;
+      title: string;
+      severity: string;
+      attribution: string;
+    }[];
+  };
   requirements: string[];
   outcome: "FULL_COMMIT" | "PARTIAL_COMMIT" | "UNCOMMITTED" | "done";
   implementation: {
@@ -66,6 +84,7 @@ export async function buildCompletionReportInput(
     implementation?.status === "IMPLEMENTED" ? implementation.changedFiles : [],
   );
   const changedFiles = unique([
+    ...(s.managedFindings ? ["FINDINGS.md"] : []),
     ...(s.commit?.files ??
       current.filter(
         (path) =>
@@ -130,13 +149,18 @@ export async function buildCompletionReportInput(
   )
     validation.find((entry) => entry.label === "Pentest")!.status = "warning";
   const security = s.results.securityReviewer;
+
   if (
     s.config.qualityGates.pentest.enabled &&
     pentest?.status === "FINDINGS" &&
-    security?.findings.every((finding) =>
-      ["FALSE_POSITIVE", "ENVIRONMENT_ARTIFACT"].includes(
-        finding.classification,
-      ),
+    !!security &&
+    securityFindings(s).every(
+      (finding) =>
+        ["FALSE_POSITIVE", "ENVIRONMENT_ARTIFACT"].includes(
+          finding.classification,
+        ) ||
+        securityDisposition(finding) === "document" ||
+        acceptedSecurityFinding(s, finding),
     )
   ) {
     const pentestGate = validation.find((entry) => entry.label === "Pentest")!;
@@ -148,10 +172,14 @@ export async function buildCompletionReportInput(
     s.config.qualityGates.pentest.enabled,
     security,
     !!security &&
-      security.findings.every(
+      securityFindings(s).every(
         (f) =>
-          f.classification !== "CONFIRMED" &&
+          (f.classification !== "CONFIRMED" ||
+            securityDisposition(f) === "document" ||
+            acceptedSecurityFinding(s, f)) &&
           (f.classification !== "ACCEPTED_RISK" ||
+            securityDisposition(f) === "document" ||
+            acceptedSecurityFinding(s, f) ||
             (s.securityRiskReview?.status === "accepted" &&
               matchingSecurityRiskReview(s))),
       ),
@@ -271,7 +299,20 @@ export async function buildCompletionReportInput(
       )
       .map((f) => `${f.severity}: ${f.title}`),
   ]);
+  const documented = securityFindings(s)
+    .filter((f) => securityDisposition(f) === "document")
+    .map((f) => ({
+      id: redactVisibleText(f.id),
+      identity: redactVisibleText(findingIdentity(s, f)),
+      title: redactVisibleText(findingOrigin(s, f)?.title ?? f.id),
+      severity: findingOrigin(s, f)?.severity ?? "unknown",
+      attribution: f.attribution!,
+    }));
   const warnings = unique([
+    ...documented.map(
+      (f) =>
+        `Recorded out-of-scope security finding ${f.identity}: ${f.title} (${f.severity}) in FINDINGS.md.`,
+    ),
     ...validation
       .filter(
         (v) =>
@@ -342,6 +383,15 @@ export async function buildCompletionReportInput(
       localFix: s.localFixCycle,
       pentest: s.pentestCycle,
     },
+    ...(s.managedFindings
+      ? {
+          managedSecurityFindings: {
+            path: "FINDINGS.md" as const,
+            contentHash: s.managedFindings.contentHash,
+            findings: documented,
+          },
+        }
+      : {}),
     warnings,
     unresolvedIssues,
     limitations: unique([

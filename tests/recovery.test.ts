@@ -1,6 +1,7 @@
+import { fixtureAttribution } from "./helpers.ts";
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { WorkflowEngine } from "../src/workflow/engine.ts";
+import { WorkflowEngine } from "./engine.ts";
 import {
   FixtureRunner,
   config,
@@ -315,6 +316,7 @@ test("pentest global limit prevents infinite security repair loops", async () =>
           {
             id: "F1",
             classification: "CONFIRMED",
+            ...fixtureAttribution,
             route: "FIX_LOCAL",
             evidence: "fixture",
           },

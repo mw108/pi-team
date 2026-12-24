@@ -1,7 +1,15 @@
+import {
+  securityFindings,
+  acceptedSecurityFinding,
+  securityDisposition,
+  validateSecurityAttribution,
+} from "./security-scope.ts";
+import { verifyManagedFindings } from "./managed-findings.ts";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import {
   readFile,
+  writeFile,
   lstat,
   realpath,
   unlink,
@@ -70,6 +78,36 @@ async function gitWithEnvironment(
       },
     })
   ).stdout;
+}
+/** Byte-exact baseline evidence; only a verified absent blob is treated as absent. */
+export async function baselineFileContent(
+  cwd: string,
+  revision: string | null,
+  path: string,
+): Promise<Buffer | undefined> {
+  assertRelative(path);
+  if (!revision) return undefined;
+  const entries = await git(cwd, ["ls-tree", "-z", revision, "--", path]);
+  if (!entries) return undefined;
+  if (!/^100(?:644|755) blob /.test(entries))
+    throw new Error("Attribution baseline path must be a regular file");
+  const result = await exec("git", ["show", `${revision}:${path}`], {
+    cwd,
+    encoding: "buffer",
+    maxBuffer: 8 * 1024 * 1024,
+    env: { ...process.env, GIT_TERMINAL_PROMPT: "0" },
+  });
+  return result.stdout;
+}
+export async function baselineFileHash(
+  cwd: string,
+  revision: string | null,
+  path: string,
+) {
+  const content = await baselineFileContent(cwd, revision, path);
+  return content === undefined
+    ? "DELETED"
+    : createHash("sha256").update(content).digest("hex");
 }
 export async function head(cwd: string) {
   try {
@@ -453,6 +491,10 @@ export async function assertContractExtensionEligible(
   change: UnexpectedWorkflowChange,
 ): Promise<void> {
   const { path } = change;
+  if (policyPath(path) === "findings.md")
+    throw new Error(
+      "FINDINGS.md mutations require the dedicated host finding-persistence operation",
+    );
   assertRelative(path);
   if (
     path.includes("\\") ||
@@ -530,6 +572,10 @@ export async function unexpectedWorkflowChanges(
   const changes: UnexpectedWorkflowChange[] = [];
   for (const path of dirty) {
     const identity = policyPath(path);
+    if (path === "FINDINGS.md" && s.managedFindings) {
+      await verifyManagedFindings(s);
+      continue;
+    }
     if (baseline.has(identity) || artifactIdentities.has(identity)) continue;
     const exists = await pathExists(s.cwd, path);
     const operation: ContractOperation = tracked.has(identity)
@@ -669,6 +715,7 @@ export async function determineAuthoritativeCommitSelection(
   s: WorkflowState,
   oneShot: readonly CredentialFindingIdentity[] = [],
 ) {
+  await verifyManagedFindings(s);
   const unexpected = await unexpectedWorkflowChanges(s);
   if (unexpected.length)
     throw new ContractExtensionApprovalRequired(unexpected);
@@ -730,6 +777,9 @@ export async function determineAuthoritativeCommitSelection(
     const contractAuthorized = allowed.has(identity);
     const preexisting = baselineDirty.has(identity);
     const workflowEvidence = [
+      ...(path === "FINDINGS.md" && s.managedFindings
+        ? ["host_managed_finding_transition"]
+        : []),
       ...(observed.has(identity) ? ["observed_implementor_file_mutation"] : []),
       ...(commandObserved.has(identity)
         ? ["observed_implementor_command_mutation"]
@@ -766,7 +816,12 @@ export async function determineAuthoritativeCommitSelection(
         false,
         false,
       );
-    if (preexisting)
+    if (
+      preexisting &&
+      !(
+        path === "FINDINGS.md" && s.managedFindings?.commitContent !== undefined
+      )
+    )
       return result(
         workflowEvidence.length ? "AMBIGUOUS_OWNERSHIP" : "PREEXISTING_DIRTY",
         workflowEvidence.length ? "AMBIGUOUS" : "PREEXISTING",
@@ -896,10 +951,14 @@ export async function prepareCommit(
     throw new Error("Testing has not passed");
   if (
     !s.results.securityReviewer ||
-    s.results.securityReviewer.findings.some(
+    securityFindings(s).some(
       (f) =>
-        f.classification === "CONFIRMED" ||
+        (f.classification === "CONFIRMED" &&
+          securityDisposition(f) !== "document" &&
+          !acceptedSecurityFinding(s, f)) ||
         (f.classification === "ACCEPTED_RISK" &&
+          securityDisposition(f) !== "document" &&
+          !acceptedSecurityFinding(s, f) &&
           !(
             s.securityRiskReview?.status === "accepted" &&
             matchingSecurityRiskReview(s)
@@ -907,6 +966,16 @@ export async function prepareCommit(
     )
   )
     throw new Error("Security gate has not passed");
+  await validateSecurityAttribution(s);
+  if (securityFindings(s).some((f) => securityDisposition(f) === "review"))
+    throw new Error(
+      "Unresolved finding attribution requires review before commit",
+    );
+  await verifyManagedFindings(s);
+  if (s.managedFindings && !files.includes("FINDINGS.md"))
+    throw new Error(
+      "Managed FINDINGS.md must be included in the authorized implementation commit",
+    );
   if ((await head(s.cwd)) !== s.baseline.head)
     throw new Error("Git HEAD changed since workflow start");
   const contract = contractSchema.parse(s.results.reviewer),
@@ -951,7 +1020,11 @@ export async function prepareCommit(
       throw new Error(`Non-committable path cannot be staged: ${path}`);
     if (
       !allowed.includes(path) ||
-      s.baseline.dirtyPaths.includes(path) ||
+      (s.baseline.dirtyPaths.includes(path) &&
+        !(
+          path === "FINDINGS.md" &&
+          s.managedFindings?.commitContent !== undefined
+        )) ||
       !dirty.includes(path)
     )
       throw new Error(`Cannot safely attribute commit path: ${path}`);
@@ -1050,6 +1123,10 @@ export async function prepareCommit(
     files,
     message,
     hashes: await hashes(s.cwd, files),
+    ...(files.includes("FINDINGS.md") &&
+    s.managedFindings?.commitContent !== undefined
+      ? { managedReportContent: s.managedFindings.commitContent }
+      : {}),
   };
 }
 export class ContractExtensionApprovalRequired extends Error {
@@ -1070,6 +1147,11 @@ export async function createCommit(
   // Revalidate gates and baseline attribution immediately before staging, even
   // when called independently or after preparing a persisted intent.
   await prepareCommit(s, intent.files, intent.message, false, oneShot);
+  if (
+    intent.managedReportContent !== s.managedFindings?.commitContent &&
+    intent.files.includes("FINDINGS.md")
+  )
+    throw new Error("Managed report commit content does not match provenance");
   if ((await head(s.cwd)) !== intent.head)
     throw new Error("HEAD changed; inspect commit recovery manually");
   if (
@@ -1099,6 +1181,25 @@ export async function createCommit(
       ["add", "--all", "--", ...intent.files],
       indexEnvironment,
     );
+    if (intent.managedReportContent !== undefined) {
+      const reportBlob = join(temporary, "findings.md");
+      await writeFile(reportBlob, intent.managedReportContent);
+      const object = (
+        await git(s.cwd, ["hash-object", "-w", "--", reportBlob])
+      ).trim();
+      await gitWithEnvironment(
+        s.cwd,
+        [
+          "update-index",
+          "--add",
+          "--cacheinfo",
+          "100644",
+          object,
+          "FINDINGS.md",
+        ],
+        indexEnvironment,
+      );
+    }
     const staged = (
       await gitWithEnvironment(
         s.cwd,
@@ -1143,6 +1244,18 @@ export async function createCommit(
       intent.files.some((path) => !committed.includes(path))
     )
       throw new Error("Created commit does not match commit intent");
+    for (const path of intent.files) {
+      const expected =
+        path === "FINDINGS.md" && intent.managedReportContent !== undefined
+          ? createHash("sha256")
+              .update(intent.managedReportContent)
+              .digest("hex")
+          : intent.hashes[path];
+      if ((await baselineFileHash(s.cwd, hash, path)) !== expected)
+        throw new Error(
+          `Created commit content does not match intent: ${path}`,
+        );
+    }
     if ((await git(s.cwd, ["write-tree"])).trim() !== userIndexTree)
       throw new Error(
         "Git index changed during commit creation; the commit exists but index recovery requires inspection",
@@ -1156,7 +1269,7 @@ export async function createCommit(
       );
     // The user's index was verified empty and unchanged. Refresh only the exact
     // committed paths so it follows the new HEAD without touching exclusions.
-    await git(s.cwd, ["add", "--all", "--", ...intent.files]);
+    await git(s.cwd, ["reset", "--quiet", "HEAD", "--", ...intent.files]);
     if ((await git(s.cwd, ["diff", "--cached", "--name-only"])).trim())
       throw new Error(
         "Git index did not return to its verified empty state after commit",
@@ -1231,6 +1344,14 @@ export async function recoverCommitFromIntent(s: WorkflowState) {
         throw new Error(`Deleted commit path still exists in HEAD: ${path}`);
       continue;
     }
+    if (path === "FINDINGS.md" && intent.managedReportContent !== undefined) {
+      if (
+        (await baselineFileHash(s.cwd, currentHead, path)) !==
+        createHash("sha256").update(intent.managedReportContent).digest("hex")
+      )
+        throw new Error("Committed report does not match durable intent");
+      continue;
+    }
     const [workingObject, committedObject] = await Promise.all([
       git(s.cwd, ["hash-object", "--", path]).then((value) => value.trim()),
       git(s.cwd, ["rev-parse", `${currentHead}:${path}`]).then((value) =>
@@ -1251,7 +1372,7 @@ export async function recoverCommitFromIntent(s: WorkflowState) {
       throw new Error(
         "Git index changed after commit creation; recovery will not overwrite it",
       );
-    await git(s.cwd, ["add", "--all", "--", ...intent.files]);
+    await git(s.cwd, ["reset", "--quiet", "HEAD", "--", ...intent.files]);
     if ((await git(s.cwd, ["diff", "--cached", "--name-only"])).trim())
       throw new Error("Git index recovery did not restore an empty index");
   }

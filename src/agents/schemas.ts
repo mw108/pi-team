@@ -255,7 +255,47 @@ export const reviewSchema = z
     if (["FIX_LOCAL", "FIX_DESIGN"].includes(v.status) && !v.findings.length)
       ctx.addIssue({ code: "custom", message: "Fix status requires evidence" });
   });
+export const attributionSchema = z.enum([
+  "INTRODUCED",
+  "REGRESSION",
+  "MATERIALLY_WORSENED",
+  "PRE_EXISTING_UNRELATED",
+  "UNDETERMINED",
+]);
+export const attributionEvidenceSchema = z
+  .object({
+    baselineHead: z.string().nullable(),
+    paths: z
+      .array(
+        z
+          .object({
+            path: contractPath,
+            baselineHash: text,
+            currentHash: text,
+            unchangedRegion: z
+              .object({
+                baselineStart: z.number().int().nonnegative(),
+                baselineEnd: z.number().int().positive(),
+                currentStart: z.number().int().nonnegative(),
+                currentEnd: z.number().int().positive(),
+                hash: z.string().regex(/^[a-f0-9]{64}$/),
+              })
+              .strict()
+              .optional(),
+          })
+          .strict(),
+      )
+      .min(1),
+    comparison: text,
+    scopeReason: text,
+    designReason: text.optional(),
+  })
+  .strict();
 export const pentestFindingSchema = z.object({
+  stableId: z
+    .string()
+    .regex(/^[A-Za-z0-9][A-Za-z0-9_.-]{2,127}$/)
+    .optional(),
   id: text,
   title: text,
   severity: z.enum(["critical", "high", "medium", "low"]),
@@ -265,6 +305,8 @@ export const pentestFindingSchema = z.object({
   evidence: text,
   impact: text,
   suggestedFix: text,
+  attribution: attributionSchema.optional(),
+  attributionEvidence: attributionEvidenceSchema.optional(),
 });
 export const pentestBlockerSchema = z.object({
   code: z.string().regex(/^[A-Z][A-Z0-9_]*$/),
@@ -353,6 +395,16 @@ export const pentestSchema = z
         code: "custom",
         message: "Only PENTEST_SKIPPED_BY_USER may have a userDecision",
       });
+    const findingIds = new Set<string>();
+    for (const [index, finding] of result.findings.entries()) {
+      if (findingIds.has(finding.id))
+        ctx.addIssue({
+          code: "custom",
+          path: ["findings", index, "id"],
+          message: `Duplicate current finding id: ${finding.id}`,
+        });
+      findingIds.add(finding.id);
+    }
     const affectedIds = new Set<string>();
     for (const [index, affected] of (result.affectedTests ?? []).entries()) {
       if (affectedIds.has(affected.id))
@@ -365,20 +417,34 @@ export const pentestSchema = z
     }
   });
 export type PentestResult = z.infer<typeof pentestSchema>;
+export const securityFindingSchema = z.object({
+  id: text,
+  classification: z.enum([
+    "CONFIRMED",
+    "FALSE_POSITIVE",
+    "ENVIRONMENT_ARTIFACT",
+    "ACCEPTED_RISK",
+  ]),
+  route: z.enum(["FIX_LOCAL", "FIX_DESIGN"]).optional(),
+  evidence: text,
+  attribution: attributionSchema.optional(),
+  attributionEvidence: attributionEvidenceSchema.optional(),
+  details: pentestFindingSchema.optional(),
+});
 export const securitySchema = z.object({
-  findings: z.array(
-    z.object({
-      id: text,
-      classification: z.enum([
-        "CONFIRMED",
-        "FALSE_POSITIVE",
-        "ENVIRONMENT_ARTIFACT",
-        "ACCEPTED_RISK",
-      ]),
-      route: z.enum(["FIX_LOCAL", "FIX_DESIGN"]).optional(),
-      evidence: text,
-    }),
-  ),
+  findings: z.array(securityFindingSchema),
+  additionalFindings: z
+    .array(securityFindingSchema.extend({ details: pentestFindingSchema }))
+    .optional(),
+  historicalUpdates: z
+    .array(
+      z.object({
+        id: text,
+        status: z.enum(["RESOLVED", "ACCEPTED_RISK", "OPEN"]),
+        evidence: text,
+      }),
+    )
+    .optional(),
   summary: text,
 });
 export const persistedTestSchema = z.object({

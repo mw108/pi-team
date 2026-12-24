@@ -14,7 +14,7 @@ import { contextFor } from "../src/agents/context.ts";
 import { PiRunner } from "../src/agents/runner.ts";
 import { AgentLogStore } from "../src/workflow/agent-logs.ts";
 import { solverIds } from "../src/agents/schemas.ts";
-import { WorkflowEngine } from "../src/workflow/engine.ts";
+import { WorkflowEngine } from "./engine.ts";
 import { getWorkflowRecoveryPlan } from "../src/workflow/recovery.ts";
 import { validateState } from "../src/workflow/state.ts";
 import { fix } from "../src/workflow/router.ts";

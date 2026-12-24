@@ -6,7 +6,7 @@ import { randomUUID } from "node:crypto";
 import teamExtension from "../src/index.ts";
 import { PiRunner } from "../src/agents/runner.ts";
 import { FixtureRunner } from "./helpers.ts";
-import { WorkflowEngine } from "../src/workflow/engine.ts";
+import { WorkflowEngine } from "./engine.ts";
 import { StatePersistenceError } from "../src/workflow/persistence.ts";
 import { getWorkflowRecoveryPlan } from "../src/workflow/recovery.ts";
 import { captureProcessIdentity } from "../src/workflow/execution-identity.ts";

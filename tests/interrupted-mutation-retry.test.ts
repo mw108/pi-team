@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { WorkflowEngine } from "../src/workflow/engine.ts";
+import { WorkflowEngine } from "./engine.ts";
 import { dirtyPaths, git } from "../src/workflow/git.ts";
 import { getWorkflowRecoveryPlan } from "../src/workflow/recovery.ts";
 import { MutationStatePersistenceError } from "../src/agents/mutation-attribution.ts";

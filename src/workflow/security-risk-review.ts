@@ -1,3 +1,9 @@
+import {
+  securityFindings,
+  acceptedSecurityFinding,
+  findingEvidenceHash,
+  securityDisposition,
+} from "./security-scope.ts";
 import { createHash } from "node:crypto";
 import {
   record,
@@ -13,12 +19,17 @@ const evidenceLimit = 1200;
 export function currentSecurityRiskReview(
   state: WorkflowState,
 ): Omit<SecurityRiskReview, "status" | "reviewedAt"> | undefined {
-  const findings = state.results.securityReviewer?.findings
-    .filter((finding) => finding.classification === "ACCEPTED_RISK")
+  const findings = securityFindings(state)
+    .filter(
+      (finding) =>
+        finding.classification === "ACCEPTED_RISK" &&
+        securityDisposition(finding) !== "document",
+    )
     .map((finding) => ({
       id: finding.id,
       classification: "ACCEPTED_RISK" as const,
       evidence: finding.evidence,
+      subjectHash: findingEvidenceHash(finding, state),
     }))
     .sort((a, b) =>
       a.id === b.id
@@ -80,7 +91,7 @@ export function isLegacySecurityRiskBlock(state: WorkflowState) {
   if (
     state.phase !== "BLOCKED" ||
     state.securityRiskReview ||
-    state.results.securityReviewer?.findings.some(
+    securityFindings(state).some(
       (finding) => finding.classification === "CONFIRMED",
     ) ||
     !currentSecurityRiskReview(state)
@@ -113,4 +124,22 @@ export function securityRiskQuestion(review: SecurityRiskReview) {
       ? "Accept this security risk and continue?"
       : "Accept these security risks and continue?",
   ].join("\n");
+}
+
+/** Rehydrate prior explicit user acceptance only for byte-identical risk evidence. */
+export function restoreAcceptedSecurityRiskReview(state: WorkflowState) {
+  const risks = securityFindings(state).filter(
+    (f) =>
+      f.classification === "ACCEPTED_RISK" &&
+      securityDisposition(f) !== "document",
+  );
+  if (!risks.length || !risks.every((f) => acceptedSecurityFinding(state, f)))
+    return;
+  const current = currentSecurityRiskReview(state);
+  if (!current) return;
+  state.securityRiskReview = {
+    ...current,
+    status: "accepted",
+    reviewedAt: state.acceptedSecurityRisks.at(-1)?.acceptedAt,
+  };
 }

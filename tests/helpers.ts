@@ -1,3 +1,5 @@
+import { digest } from "../src/workflow/security-scope.ts";
+import { hashes } from "../src/workflow/git.ts";
 import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
 import { readFileSync } from "node:fs";
 import assert from "node:assert/strict";
@@ -277,8 +279,36 @@ export class FixtureRunner implements AgentRunner {
     this.calls.push(role);
     const count = (this.counts[role] = (this.counts[role] ?? 0) + 1);
     const mutationObserver = extras.at(-1) as MutationObserver | undefined;
-    const value = await this.custom?.(role, s, count, mutationObserver);
-    if (value !== undefined) return value;
+    let value = await this.custom?.(role, s, count, mutationObserver);
+    if (value !== undefined) {
+      value = structuredClone(value);
+      if (role === "securityReviewer")
+        for (const f of value.findings ?? []) {
+          if (
+            ["CONFIRMED", "ACCEPTED_RISK"].includes(f.classification) &&
+            (!f.attributionEvidence ||
+              f.attributionEvidence.comparison === "Fixture causal comparison")
+          ) {
+            f.attribution ??= "INTRODUCED";
+            f.attributionEvidence = {
+              baselineHead: s.baseline.head,
+              paths: [
+                {
+                  path: "math.js",
+                  baselineHash: digest(
+                    await git(s.cwd, ["show", `${s.baseline.head}:math.js`]),
+                  ),
+                  currentHash: (await hashes(s.cwd, ["math.js"]))["math.js"],
+                },
+              ],
+              comparison: "Fixture changed arithmetic execution path",
+              scopeReason: "Authorized arithmetic fix",
+              designReason: "Fixture requires architectural reconsideration",
+            };
+          }
+        }
+      return value;
+    }
     if (role === "implementor")
       await writeFile(
         join(s.cwd, "math.js"),
@@ -302,3 +332,14 @@ export class FixtureRunner implements AgentRunner {
     return output(role);
   }
 }
+
+export const fixtureAttribution = {
+  attribution: "INTRODUCED" as const,
+  attributionEvidence: {
+    baselineHead: null,
+    paths: [{ path: "math.js", baselineHash: "before", currentHash: "after" }],
+    comparison: "Fixture causal comparison",
+    scopeReason: "Authorized fixture change",
+    designReason: "Fixture architecture decision",
+  },
+};

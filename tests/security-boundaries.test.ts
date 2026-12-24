@@ -10,7 +10,7 @@ import { scanCommitSecrets } from "../src/security/secret-scan.ts";
 import { redactVisibleText } from "../src/agents/redaction.ts";
 import { checkTool } from "../src/agents/permissions.ts";
 import { contextFor } from "../src/agents/context.ts";
-import { WorkflowEngine } from "../src/workflow/engine.ts";
+import { WorkflowEngine } from "./engine.ts";
 import { prepareCommit } from "../src/workflow/git.ts";
 import {
   CredentialApprovalRequired,

@@ -13,7 +13,7 @@ import {
   workflowScopePaths,
 } from "../src/agents/permissions.ts";
 import { approvalParams } from "../src/integrations/pi-ask.ts";
-import { WorkflowEngine } from "../src/workflow/engine.ts";
+import { WorkflowEngine } from "./engine.ts";
 import { transition } from "../src/workflow/router.ts";
 import { unexpectedWorkflowChanges } from "../src/workflow/git.ts";
 import { normalizedRuntimeCommand } from "../src/agents/runtime-commands.ts";

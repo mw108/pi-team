@@ -1,8 +1,9 @@
+import { fixtureAttribution } from "./helpers.ts";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { createHash } from "node:crypto";
-import { WorkflowEngine } from "../src/workflow/engine.ts";
+import { WorkflowEngine } from "./engine.ts";
 import {
   block,
   newState,
@@ -21,18 +22,21 @@ import { redactVisibleText } from "../src/agents/redaction.ts";
 const incident = {
   id: "register-verify-005",
   classification: "ACCEPTED_RISK" as const,
+  ...fixtureAttribution,
   evidence:
     "The verification URL contains a signature query parameter as part of the signed verification-link mechanism.",
 };
 const other = {
   id: "risk-002",
   classification: "ACCEPTED_RISK" as const,
+  ...fixtureAttribution,
   evidence: "The fallback path retains an older cipher for compatibility.",
 };
 const tokenEvidence = "Authorization: Bearer test-token-123";
 const tokenFinding = {
   id: "risk-token-001",
   classification: "ACCEPTED_RISK" as const,
+  ...fixtureAttribution,
   evidence: tokenEvidence,
 };
 const review = (...findings: any[]) => ({ findings, summary: "Reviewed" });
@@ -262,6 +266,7 @@ test("confirmed remediation takes precedence over accepted risk", () => {
   state.results.securityReviewer = review(incident, {
     id: "confirmed-1",
     classification: "CONFIRMED",
+    ...fixtureAttribution,
     route: "FIX_LOCAL",
     evidence: "Reproduced",
   });
@@ -513,6 +518,7 @@ test("legacy blocker with a confirmed vulnerability does not offer risk acceptan
   state.results.securityReviewer = review(incident, {
     id: "confirmed",
     classification: "CONFIRMED",
+    ...fixtureAttribution,
     route: "FIX_LOCAL",
     evidence: "Reproduced",
   });

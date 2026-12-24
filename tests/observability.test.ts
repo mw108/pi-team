@@ -22,7 +22,7 @@ import {
   type ActivityObserver,
   type OutputObserver,
 } from "../src/agents/runner.ts";
-import { WorkflowEngine } from "../src/workflow/engine.ts";
+import { WorkflowEngine } from "./engine.ts";
 import { AgentLogStore } from "../src/workflow/agent-logs.ts";
 import { commandTool } from "../src/agents/commands.ts";
 import {

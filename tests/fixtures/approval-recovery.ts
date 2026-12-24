@@ -2,7 +2,7 @@ import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import YAML from "yaml";
 import { FixtureRunner, repository, config } from "../helpers.ts";
-import { WorkflowEngine } from "../../src/workflow/engine.ts";
+import { WorkflowEngine } from "../engine.ts";
 import { gateSnapshot, repositorySnapshot } from "../../src/workflow/git.ts";
 import { normalizedRuntimeCommand } from "../../src/agents/runtime-commands.ts";
 import { validateState } from "../../src/workflow/state.ts";
