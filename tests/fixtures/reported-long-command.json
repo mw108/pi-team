@@ -1,0 +1,11 @@
+{
+  "id": "detected-ca1f33e3394c",
+  "executable": "node",
+  "args": [
+    "-e",
+    "const fs=require('fs'),p=require('path');const dir='projects/hapak/src/app/address';const files=[...fs.readdirSync(dir).map(f=>p.join(dir,f)),'projects/hapak/src/assets/i18n/en.json','projects/hapak/src/assets/i18n/de.json'];const out=[];for(const f of files){const lines=fs.readFileSync(f,'utf8').split('\\n');lines.forEach((l,i)=>{const stripped=l.replace(/contact_person_(salutation|first_name|name)/g,'').replace(/contactPerson(Salutation|FirstName|Name|SalutationOptions|SalutationLabel)/g,'').replace(/CONTACT_PERSON_SALUTATION_[A-Z_]+/g,'').replace(/contactPersonSalutation[A-Za-z]*/g,'').replace(/(addresses\\.(salutations|fields\\.salutation|placeholders\\.selectSalutation))/g,'').replace(/field-pair-item--salutation|field-value--salutation|selectSalutation|salutationSelect|Salutation/g,'');if(/salutation|contact_person|contactName|contactPerson/i.test(stripped))out.push(f+':'+(i+1)+': '+l.trim().slice(0,120));});}console.log(out.length?out.join('\\n'):'NO_BARE_REFERENCES');"
+  ],
+  "purpose": "development",
+  "verificationId": "address_contact_person_refactor.sweep",
+  "timeoutMs": 120000
+}

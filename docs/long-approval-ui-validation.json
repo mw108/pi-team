@@ -1,0 +1,138 @@
+[
+  {
+    "sdk": "1.4.0",
+    "mode": "tui",
+    "scenario": "short",
+    "values": [
+      "allow_once"
+    ],
+    "syntheticTransport": true,
+    "realTelegram": false,
+    "noProjectCommandExecuted": true,
+    "pendingCount": 0,
+    "messages": [
+      {
+        "length": 512,
+        "controls": true
+      }
+    ],
+    "cleanupCalls": 0,
+    "width": 80,
+    "height": 24,
+    "exitCode": 0,
+    "reviewOpened": false,
+    "fullCommandEndRendered": false
+  },
+  {
+    "sdk": "1.4.0",
+    "mode": "tui",
+    "scenario": "long",
+    "values": [
+      "allow_once"
+    ],
+    "syntheticTransport": true,
+    "realTelegram": false,
+    "noProjectCommandExecuted": true,
+    "pendingCount": 0,
+    "messages": [
+      {
+        "length": 3594,
+        "controls": false
+      },
+      {
+        "length": 3594,
+        "controls": false
+      },
+      {
+        "length": 3594,
+        "controls": false
+      },
+      {
+        "length": 3594,
+        "controls": false
+      },
+      {
+        "length": 2739,
+        "controls": true
+      }
+    ],
+    "cleanupCalls": 0,
+    "width": 80,
+    "height": 24,
+    "exitCode": 0,
+    "reviewOpened": false,
+    "fullCommandEndRendered": false
+  },
+  {
+    "sdk": "1.4.0",
+    "mode": "tui",
+    "scenario": "failure",
+    "values": [
+      "allow_once"
+    ],
+    "syntheticTransport": true,
+    "realTelegram": false,
+    "noProjectCommandExecuted": true,
+    "pendingCount": 0,
+    "messages": [
+      {
+        "length": 3594,
+        "controls": false
+      },
+      {
+        "length": 3594,
+        "controls": false
+      }
+    ],
+    "cleanupCalls": 1,
+    "width": 80,
+    "height": 24,
+    "exitCode": 0,
+    "reviewOpened": true,
+    "fullCommandEndRendered": true
+  },
+  {
+    "sdk": "1.4.0",
+    "mode": "tui",
+    "scenario": "unsafe",
+    "values": [
+      "deny"
+    ],
+    "syntheticTransport": true,
+    "realTelegram": false,
+    "noProjectCommandExecuted": true,
+    "pendingCount": 0,
+    "messages": [],
+    "cleanupCalls": 0,
+    "width": 100,
+    "height": 30,
+    "exitCode": 0,
+    "reviewOpened": true,
+    "fullCommandEndRendered": true
+  },
+  {
+    "sdk": "1.4.0",
+    "mode": "tui",
+    "scenario": "failure",
+    "syntheticTransport": true,
+    "realTelegram": false,
+    "noProjectCommandExecuted": true,
+    "pendingCount": 0,
+    "messages": [
+      {
+        "length": 3594,
+        "controls": false
+      },
+      {
+        "length": 3594,
+        "controls": false
+      }
+    ],
+    "cleanupCalls": 1,
+    "width": 120,
+    "height": 40,
+    "exitCode": 0,
+    "reviewOpened": true,
+    "fullCommandEndRendered": true
+  }
+]

@@ -36,12 +36,8 @@ const ctx = {
     setWorkingVisible() {},
     async custom() {
       if (boundary === "before-decision") await stop();
-      return {
-        mode: "submit",
-        cancelled: false,
-        questions: [],
-        answers: { approval: { values: ["allow_workflow"] } },
-      };
+      // Long runtime approvals use the bounded SDK component's value array.
+      return ["allow_workflow"];
     },
     notify(message: string) {
       if (finishing) return;

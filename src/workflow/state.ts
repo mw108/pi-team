@@ -58,7 +58,6 @@ export const approvalSchema = z.object({
     "pentestContractClarification",
     "credentialFinding",
     "technicalRecovery",
-    "implementationScope",
   ]),
   title: z.string(),
   prompt: z.string(),
@@ -261,19 +260,6 @@ export const stateSchema = z.object({
   task: z.string().min(1),
   originalTask: z.string().min(1).optional(),
   originalTaskHash: z.string().optional(),
-  scopeApprovalRequest: z
-    .object({ contractHash: z.string(), originalTaskHash: z.string() })
-    .optional(),
-  scopeApprovals: z
-    .array(
-      z.object({
-        contractHash: z.string(),
-        contract: contractSchema,
-        originalTaskHash: z.string(),
-        approvedAt: z.string().datetime(),
-      }),
-    )
-    .default([]),
   securityFindingHistory: z
     .array(
       z.object({
@@ -787,6 +773,59 @@ function migrateState(value: unknown): unknown {
       };
   }
   if (!value || typeof value !== "object") return value;
+  const obsolete = value as Record<string, any>;
+  if (
+    obsolete.pendingApproval?.kind === "implementationScope" ||
+    obsolete.scopeApprovalRequest ||
+    obsolete.scopeApprovals
+  ) {
+    const migrated = { ...obsolete };
+    const originalTaskHash = createHash("sha256")
+      .update(obsolete.originalTask ?? obsolete.task)
+      .digest("hex");
+    const contractHash = (contract: unknown) =>
+      createHash("sha256").update(JSON.stringify(contract)).digest("hex");
+    const history = [...(obsolete.history ?? [])];
+    for (const approval of obsolete.scopeApprovals ?? []) {
+      if (
+        approval.originalTaskHash !== originalTaskHash ||
+        approval.contractHash !== contractHash(approval.contract)
+      )
+        throw new Error("Implementation scope approval integrity mismatch");
+      history.push({
+        at: approval.approvedAt,
+        phase: obsolete.phase,
+        event: "legacy_contract_approval_archived",
+        detail: JSON.stringify(approval),
+      });
+    }
+    if (obsolete.pendingApproval?.kind === "implementationScope") {
+      if (
+        obsolete.phase !== "WAITING_USER" ||
+        obsolete.resumePhase !== "IMPLEMENT" ||
+        obsolete.scopeApprovalRequest?.originalTaskHash !== originalTaskHash ||
+        obsolete.scopeApprovalRequest?.contractHash !==
+          contractHash(contractSchema.parse(obsolete.results?.reviewer))
+      )
+        throw new Error(
+          "Obsolete Contract approval has inconsistent recovery state",
+        );
+      migrated.phase = "IMPLEMENT";
+      delete migrated.pendingApproval;
+      delete migrated.resumePhase;
+      history.push({
+        at: new Date().toISOString(),
+        phase: "IMPLEMENT",
+        event: "legacy_contract_approval_removed",
+        detail:
+          "Resume through normal implementation permissions and repository integrity checks",
+      });
+    }
+    delete migrated.scopeApprovalRequest;
+    delete migrated.scopeApprovals;
+    migrated.history = history;
+    value = migrated;
+  }
   const selection = (value as Record<string, any>).commitSelection;
   if (selection && !Array.isArray(selection.workflowPaths))
     value = {
@@ -856,16 +895,6 @@ export function validateState(value: unknown): WorkflowState {
   if (state.originalTaskHash && state.originalTaskHash !== taskHash)
     throw new Error("Original task boundary integrity mismatch");
   state.originalTaskHash ??= taskHash;
-  for (const approval of state.scopeApprovals) {
-    if (
-      approval.originalTaskHash !== taskHash ||
-      approval.contractHash !==
-        createHash("sha256")
-          .update(JSON.stringify(approval.contract))
-          .digest("hex")
-    )
-      throw new Error("Implementation scope approval integrity mismatch");
-  }
   const executionIds = new Set<string>();
   const executionAttempts = new Set<string>();
   for (const execution of state.executions) {
@@ -1083,7 +1112,6 @@ export function newState(
     task,
     originalTask: task,
     originalTaskHash: createHash("sha256").update(task).digest("hex"),
-    scopeApprovals: [],
     securityFindingHistory: [],
     acceptedSecurityRisks: [],
     requirements: [],

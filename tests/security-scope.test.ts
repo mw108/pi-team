@@ -80,8 +80,9 @@ for (const existing of [false, true])
     const engine = new WorkflowEngine(cwd, runner, {
       progress() {},
       ask: async () => undefined,
-      approve: async (r) =>
-        r.kind === "implementationScope" ? ["approve"] : undefined,
+      approve: async () => {
+        assert.fail("Unrelated findings must not require approval");
+      },
     });
     const s = await engine.start("Fix addition only", cfg);
     await engine.run(s);
@@ -114,24 +115,27 @@ for (const existing of [false, true])
     assert.deepEqual(s.commit?.files.sort(), ["FINDINGS.md", "math.js"]);
   });
 
-test("agent contract cannot authorize implementation without explicit user scope approval", async () => {
+test("a normal Contract proceeds automatically without any user approval", async () => {
   const cwd = await repository();
   const runner = new FixtureRunner();
   const engine = new WorkflowEngine(cwd, runner, {
     progress() {},
-    ask: async () => undefined,
+    ask: async () => {
+      assert.fail("No clarification needed");
+    },
+    approve: async () => {
+      assert.fail("No approval needed");
+    },
   });
   const s = await engine.start("Fix addition only", config());
   await engine.run(s);
-  assert.equal(s.phase, "WAITING_USER");
-  assert.equal(s.pendingApproval?.kind, "implementationScope");
+  assert.equal(s.phase, "DONE", s.blocker);
   assert.equal(s.originalTask, "Fix addition only");
-  assert.ok(!runner.calls.includes("implementor"));
-  await assert.rejects(
-    engine.invoke("implementor", s),
-    /explicitly approved Contract/,
-  );
-  assert.ok(!runner.calls.includes("implementor"));
+  assert.equal(runner.counts.reviewer, 1);
+  assert.equal(runner.counts.implementor, 1);
+  assert.equal(s.questionCount, 0);
+  assert.equal(s.pendingApproval, undefined);
+  assert.ok(!s.history.some((e) => e.event === "approval_requested"));
 });
 
 import { newState } from "../src/workflow/state.ts";

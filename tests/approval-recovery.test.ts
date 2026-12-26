@@ -19,11 +19,12 @@ function handlers(cwd: string, choices: string[][] = []) {
   const commands = new Map<string, any>();
   const notices: string[] = [];
   const dialogs: any[] = [];
+  let piAskDialog = false;
   teamExtension({
     on() {},
     events: { emit() {} },
     appendEntry(_type: string, data: any) {
-      if (data.params) dialogs.push(data);
+      if (data.params) piAskDialog = true;
     },
     registerCommand(name: string, command: any) {
       commands.set(name, command);
@@ -42,11 +43,16 @@ function handlers(cwd: string, choices: string[][] = []) {
       setWidget() {},
       setWorkingVisible() {},
       async custom() {
+        dialogs.push({ native: !piAskDialog });
+        const native = !piAskDialog;
+        piAskDialog = false;
+        const values = choices.shift() ?? [];
+        if (native) return values;
         return {
           mode: "submit",
           cancelled: false,
           questions: [],
-          answers: { approval: { values: choices.shift() ?? [] } },
+          answers: { approval: { values } },
         };
       },
     },

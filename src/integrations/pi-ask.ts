@@ -11,6 +11,7 @@ import { getErrorMessage } from "../agents/error-message.ts";
 import { packagePath } from "./resources.ts";
 import type { Question } from "../agents/schemas.ts";
 import type { ApprovalRequest } from "../workflow/state.ts";
+import { askLongApproval, longApproval } from "./terminal-approval.ts";
 export const testedAskVersion = "1.2.0";
 export const compatibleAskRange = ">=1.2.0 <1.3.0";
 interface ProbeOptions {
@@ -177,6 +178,9 @@ export async function askApproval(
   request: ApprovalRequest,
   signal?: AbortSignal,
 ) {
+  if (signal?.aborted) return undefined;
+  if (ctx.mode === "tui" && ctx.hasUI && longApproval(request))
+    return askLongApproval(ctx, request, signal);
   return approvalValues(
     request,
     await invoke(pi, ctx, approvalParams(request), signal),

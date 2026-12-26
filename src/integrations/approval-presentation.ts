@@ -20,3 +20,24 @@ export function terminalPrompt(request: ApprovalRequest) {
     ? local.full + request.prompt.slice(local.base.length)
     : request.prompt;
 }
+
+// Complete remote presentations are also ephemeral. The serialized prompt stays
+// compact/redacted; absence of a remote presentation preserves local-only review.
+const approvalPrompts = new WeakMap<
+  ApprovalRequest,
+  { base: string; full: string }
+>();
+export function withApprovalPrompt(request: ApprovalRequest, prompt: string) {
+  approvalPrompts.set(request, { base: request.prompt, full: prompt });
+  return request;
+}
+export function approvalPrompt(request: ApprovalRequest) {
+  const remote = approvalPrompts.get(request);
+  if (remote)
+    return request.prompt.startsWith(remote.base)
+      ? remote.full + request.prompt.slice(remote.base.length)
+      : undefined;
+  return terminalPrompt(request) === request.prompt
+    ? request.prompt
+    : undefined;
+}

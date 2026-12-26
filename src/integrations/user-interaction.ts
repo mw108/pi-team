@@ -8,7 +8,7 @@ import type { TeamConfig } from "../config/schema.ts";
 import type { Question } from "../agents/schemas.ts";
 import { redactVisibleText } from "../agents/redaction.ts";
 import type { ApprovalRequest, WorkflowState } from "../workflow/state.ts";
-import { terminalPrompt } from "./approval-presentation.ts";
+import { approvalPrompt, terminalPrompt } from "./approval-presentation.ts";
 import {
   askApproval as askTerminalApproval,
   askResearchQuestions as askTerminalResearchQuestions,
@@ -30,6 +30,7 @@ type TelegramRequest = {
   allowText?: boolean;
   details?: string;
   timeoutMs?: number;
+  completeDelivery?: boolean;
 };
 type TelegramResponse = {
   requestId: string;
@@ -42,6 +43,7 @@ export type TelegramService = {
   readonly state: "STOPPED" | "STARTING" | "RUNNING" | "STOPPING" | "FAILED";
   readonly failure?: string;
   readonly pendingCount: number;
+  readonly capabilities?: { completeDelivery: true };
   request(
     request: TelegramRequest,
     options?: { signal?: AbortSignal },
@@ -96,9 +98,12 @@ function completeTelegramText(text: string, subject: string) {
   return redacted;
 }
 
-function fullApprovalDetails(request: ApprovalRequest) {
+function fullApprovalDetails(
+  request: ApprovalRequest,
+  prompt = request.prompt,
+) {
   if (
-    request.prompt.length > 65536 ||
+    prompt.length > 65536 ||
     request.options.some(
       (option) => option.label.length + option.description.length > 65536,
     )
@@ -110,7 +115,7 @@ function fullApprovalDetails(request: ApprovalRequest) {
     [
       `Pi-Team — ${request.title}`,
       "",
-      request.prompt,
+      prompt,
       "",
       "Decision options:",
       ...request.options.map(
@@ -164,16 +169,20 @@ export class UserInteractionService {
     signal?.addEventListener("abort", abort, { once: true });
     let response: TelegramResponse;
     try {
-      if (
-        terminalPrompt(request) !== request.prompt ||
-        request.prompt.includes("[REDACTED]")
-      )
+      const prompt = approvalPrompt(request);
+      if (prompt === undefined || prompt.includes("[REDACTED]"))
         throw new Error("Approval requires complete local review");
-      response = await requireTelegramService(this.pi).request(
+      const service = requireTelegramService(this.pi);
+      const details = fullApprovalDetails(request, prompt);
+      // Older services shorten prompts. Never send a complete approval to one
+      // unless its legacy details gate can represent the short request safely.
+      if (!service.capabilities?.completeDelivery && details.length > 3000)
+        throw new Error("Telegram service lacks complete multipart delivery");
+      response = await service.request(
         {
           id: interactionId,
           title: request.title,
-          message: completeTelegramText(request.prompt, "approval"),
+          message: completeTelegramText(prompt, "approval"),
           project: basename(state.cwd),
           options: [
             ...request.options.map((option) => ({
@@ -193,7 +202,8 @@ export class UserInteractionService {
           ],
           multiple,
           allowText: true,
-          details: fullApprovalDetails(request),
+          details,
+          completeDelivery: service.capabilities?.completeDelivery === true,
           timeoutMs: 0,
         },
         { signal: controller.signal },

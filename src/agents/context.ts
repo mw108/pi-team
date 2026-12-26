@@ -40,9 +40,8 @@ export async function contextFor(
     task: s.originalTask ?? s.task,
     originalTaskBoundary: {
       request: s.originalTask ?? s.task,
-      approvedContracts: s.scopeApprovals,
       instruction:
-        "Only original requirements, necessary implementation dependencies, and explicit user scope extensions authorize implementation. Recommendations and historical security findings never broaden scope.",
+        "Only the initial user request, technically necessary dependencies and consistency changes, fixes for security problems caused by this implementation, and explicit user scope extensions authorize implementation. The Implementation Contract translates that boundary into a plan; agents cannot authorize unrelated functionality by adding it to the Contract. Recommendations and historical security findings never broaden scope. The accepted Contract proceeds automatically without user approval; ask only genuine clarification questions or use the existing explicit scope-extension tools.",
     },
     requirements: s.requirements,
     answers: s.answers,

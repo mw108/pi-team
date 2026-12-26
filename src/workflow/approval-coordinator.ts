@@ -1,5 +1,8 @@
 import { randomUUID } from "node:crypto";
-import { withTerminalPrompt } from "../integrations/approval-presentation.ts";
+import {
+  withApprovalPrompt,
+  withTerminalPrompt,
+} from "../integrations/approval-presentation.ts";
 import type { Command } from "../config/schema.ts";
 import type { Role } from "../agents/schemas.ts";
 import type { ContractOperation } from "../agents/permissions.ts";
@@ -13,6 +16,7 @@ import { commandKey, effectiveConfig } from "../agents/discovery.ts";
 import { approvedCommandsForRole } from "../agents/commands.ts";
 import {
   commandSummary,
+  redactCommandArgs,
   formatCommandLine,
 } from "../agents/command-observability.ts";
 import { redactVisibleText } from "./agent-logs.ts";
@@ -458,16 +462,25 @@ export class RuntimeCommandApprovalCoordinator {
         },
       ],
     };
+    approval.prompt = `Workflow: ${s.id}\nCommand ID: ${command.id}\n${approval.prompt}`;
     const fullLine = [command.executable, ...command.args]
       .map((part) => (/[\s"']/.test(part) ? JSON.stringify(part) : part))
       .join(" ");
-    return fullLine === line
-      ? approval
-      : withTerminalPrompt(
-          approval,
-          `${approval.prompt}\n\nFull command for trusted local review:\nExecutable: ${JSON.stringify(command.executable)}\nArgv: ${JSON.stringify(command.args)}`,
-        );
+    if (fullLine === line) return approval;
+    const full = `${approval.prompt.replace(`Command: ${line}`, () => `Command: ${fullLine}`)}\n\nFull command for trusted local review:\nExecutable: ${JSON.stringify(command.executable)}\nArgv: ${JSON.stringify(command.args)}`;
+    withTerminalPrompt(approval, full);
+    // Argv-aware checks run before serialization/quoting and before any network
+    // delivery. Length is separate from secret detection and compact logging.
+    const safeArgs = redactCommandArgs(command.args);
+    if (
+      redactVisibleText(command.executable) === command.executable &&
+      safeArgs.every((arg, index) => arg === command.args[index]) &&
+      !full.includes("[REDACTED]")
+    )
+      withApprovalPrompt(approval, full);
+    return approval;
   }
+
   saveRuntimeApproval(
     s: WorkflowState,
     role: Role,

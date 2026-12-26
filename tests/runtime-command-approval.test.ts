@@ -25,6 +25,8 @@ import { formatToolActivity } from "../src/ui/activity.ts";
 import { getWorkflowRecoveryPlan } from "../src/workflow/recovery.ts";
 import type { Role } from "../src/agents/schemas.ts";
 import { validateState, record } from "../src/workflow/state.ts";
+import { terminalPrompt } from "../src/integrations/approval-presentation.ts";
+import { longApproval } from "../src/integrations/terminal-approval.ts";
 import { UserInteractionService } from "../src/integrations/user-interaction.ts";
 
 function terminalRouting(
@@ -32,6 +34,7 @@ function terminalRouting(
   decide: () => Promise<string[] | undefined>,
 ) {
   const local: any[] = [];
+  let active: any;
   const pi = {
     events: { emit() {} },
     appendEntry(_type: string, data: any) {
@@ -45,6 +48,14 @@ function terminalRouting(
     ui: {
       setWorkingVisible() {},
       async custom() {
+        if (longApproval(active)) {
+          local.push({
+            params: {
+              questions: [{ prompt: active.prompt, options: active.options }],
+            },
+          });
+          return decide();
+        }
         const values = await decide();
         return {
           cancelled: values === undefined,
@@ -61,8 +72,10 @@ function terminalRouting(
     ctx as any,
     () => f.state,
   );
-  (f.engine.ui as any).approve = (request: any, signal: AbortSignal) =>
-    interactions.approve(request, signal);
+  (f.engine.ui as any).approve = (request: any, signal: AbortSignal) => {
+    active = { ...request, prompt: terminalPrompt(request) };
+    return interactions.approve(request, signal);
+  };
   return local;
 }
 
@@ -220,7 +233,7 @@ async function fixture(answers: (string[] | undefined)[] = []) {
     (engine as any).activeAttempts.set(role, item);
     return item;
   };
-  const approve = (role: Role, run: any, input: unknown) => {
+  const approve = (role: Role, run: any, input: unknown, context?: any) => {
     const { command, request } = normalizedRuntimeCommand(input, role);
     return (engine as any).runtimeCommandApproval(
       state,
@@ -231,6 +244,8 @@ async function fixture(answers: (string[] | undefined)[] = []) {
       request,
       run.controller.signal,
       (event: any) => events.push(event),
+      undefined,
+      context,
     ) as Promise<"allow" | "deny" | "pending">;
   };
   return { cwd, engine, state, requests, events, control, approve };
@@ -1081,3 +1096,223 @@ test("legacy category-wide exact grants and unrestricted similar rules are revok
     ),
   );
 });
+
+test("reported 985-character node argument reaches Telegram complete delivery through the coordinator", async () => {
+  const { readFile } = await import("node:fs/promises");
+  const command = JSON.parse(
+    await readFile(
+      new URL("./fixtures/reported-long-command.json", import.meta.url),
+      "utf8",
+    ),
+  );
+  assert.equal(command.args[1].length, 985);
+  const f = await fixture();
+  const sent: any[] = [];
+  let decide!: (response: any) => void;
+  const pi = {
+    events: {
+      emit(channel: string, discovery: any) {
+        if (channel === "pi-ask-user-telegram:interaction-service:v1")
+          discovery.accept({
+            protocolVersion: 1,
+            state: "RUNNING",
+            pendingCount: 0,
+            capabilities: { completeDelivery: true },
+            request(request: any) {
+              sent.push(request);
+              return new Promise((resolve) => {
+                decide = resolve;
+              });
+            },
+          });
+      },
+    },
+  };
+  const ctx = {
+    ui: {
+      custom() {
+        assert.fail("length alone must not open terminal");
+      },
+    },
+  };
+  f.state.config.ui.approvals.transport = "telegram";
+  const interaction = new UserInteractionService(
+    pi as any,
+    ctx as any,
+    () => f.state,
+  );
+  (f.engine.ui as any).approve = (request: any, signal: AbortSignal) =>
+    interaction.approve(request, signal);
+  const pending = f.approve(
+    "implementor",
+    f.control("implementor"),
+    {
+      executable: command.executable,
+      args: command.args,
+      purpose: "Check deprecated contact references",
+      category: "development",
+    },
+    {
+      mutation: {
+        risk: "UNKNOWN",
+        reason: "Executable side effects are not host-classified",
+        potentialRepositoryChanges: [],
+      },
+      requiresExplicitMutationApproval: false,
+      requiresDependencyMutationApproval: false,
+    },
+  );
+  while (!sent.length) await new Promise((resolve) => setTimeout(resolve, 1));
+  assert.equal(f.state.pendingRuntimeCommands.length, 1);
+  assert.equal(commandSummary(command.id, command).args?.[1].length, 512);
+  assert.equal(sent[0].completeDelivery, true);
+  assert.ok(sent[0].details.includes(JSON.stringify(command.args)));
+  assert.match(sent[0].details, /Mutation risk: UNKNOWN/);
+  assert.match(sent[0].details, /NO_BARE_REFERENCES/);
+  decide({
+    requestId: sent[0].id,
+    selectedOptionIds: ["allow_once"],
+    cancelled: false,
+  });
+  assert.equal(await pending, "allow");
+  assert.equal(f.state.pendingRuntimeCommands.length, 0);
+  // Presentation-only test: never execute the saved HAPAK command.
+});
+
+test("full argv checks preserve separate sensitive flags after compact summary limits", async () => {
+  const { RuntimeCommandApprovalCoordinator } =
+    await import("../src/workflow/approval-coordinator.ts");
+  const { approvalPrompt, terminalPrompt } =
+    await import("../src/integrations/approval-presentation.ts");
+  const f = await fixture();
+  const coordinator = new RuntimeCommandApprovalCoordinator({} as any);
+  const base = {
+    id: "detected-long",
+    executable: "node",
+    timeoutMs: 1000,
+    purpose: "development" as const,
+    args: [
+      "-e",
+      "$& $' $` " + "x".repeat(1000),
+      ...Array.from({ length: 70 }, () => "plain"),
+    ],
+  };
+  const safe = coordinator.runtimeApprovalPrompt(
+    f.state,
+    "implementor",
+    base,
+    "Inspect fixture",
+  );
+  assert.ok(approvalPrompt(safe)?.includes(JSON.stringify(base.args)));
+  assert.equal(commandSummary(base.id, base).args?.length, 64);
+  assert.ok(
+    approvalPrompt(safe)?.includes(
+      `Command: node -e ${JSON.stringify(base.args[1])}`,
+    ),
+  );
+  const sensitive = {
+    ...base,
+    args: [...base.args, "--authorization", "Bearer", "synthetic-secret"],
+  };
+  const local = coordinator.runtimeApprovalPrompt(
+    f.state,
+    "implementor",
+    sensitive,
+    "Inspect fixture",
+  );
+  assert.equal(approvalPrompt(local), undefined);
+  assert.ok(terminalPrompt(local).includes(JSON.stringify(sensitive.args)));
+  assert.doesNotMatch(JSON.stringify(local), /synthetic-secret/);
+});
+
+for (const choice of ["allow_once", "deny"]) {
+  test(`long safe Telegram command ${choice} gates isolated execution`, async () => {
+    const { readFile } = await import("node:fs/promises");
+    const { join } = await import("node:path");
+    const f = await fixture();
+    const run = f.control("implementor");
+    let remote: any;
+    let respond!: (value: any) => void;
+    const pi = {
+      events: {
+        emit(channel: string, discovery: any) {
+          if (channel === "pi-ask-user-telegram:interaction-service:v1")
+            discovery.accept({
+              protocolVersion: 1,
+              state: "RUNNING",
+              pendingCount: 0,
+              capabilities: { completeDelivery: true },
+              request(request: any) {
+                remote = request;
+                return new Promise((resolve) => {
+                  respond = resolve;
+                });
+              },
+            });
+        },
+      },
+    };
+    f.state.config.ui.approvals.transport = "telegram";
+    const interaction = new UserInteractionService(
+      pi as any,
+      {} as any,
+      () => f.state,
+    );
+    (f.engine.ui as any).approve = (request: any, signal: AbortSignal) =>
+      interaction.approve(request, signal);
+    const evidence: any[] = [];
+    const tool = commandTool(
+      "implementor",
+      effectiveConfig(f.state),
+      f.cwd,
+      evidence,
+      (command, request, signal, wait, context) =>
+        (f.engine as any).runtimeCommandApproval(
+          f.state,
+          f.state,
+          "implementor",
+          run,
+          command,
+          request,
+          signal,
+          () => {},
+          wait,
+          context,
+        ),
+    );
+    const script = `/*${"x".repeat(5000)}*/require('fs').appendFileSync('executions.txt','x');`;
+    const execution = tool.execute(
+      "long-telegram-fixture",
+      {
+        executable: process.execPath,
+        args: ["-e", script],
+        purpose: "Synthetic execution gate",
+        category: "development",
+      },
+      run.controller.signal,
+      undefined,
+      {} as any,
+    );
+    while (!remote) await new Promise((resolve) => setTimeout(resolve, 1));
+    await assert.rejects(readFile(join(f.cwd, "executions.txt")), {
+      code: "ENOENT",
+    });
+    assert.equal(evidence.length, 0);
+    assert.ok(remote.details.includes(script));
+    respond({
+      requestId: remote.id,
+      selectedOptionIds: [choice],
+      cancelled: false,
+    });
+    const result = await execution;
+    if (choice === "allow_once") {
+      assert.equal(await readFile(join(f.cwd, "executions.txt"), "utf8"), "x");
+      assert.equal(evidence.length, 1);
+    } else {
+      await assert.rejects(readFile(join(f.cwd, "executions.txt")), {
+        code: "ENOENT",
+      });
+      assert.equal((result.details as any).code, "COMMAND_APPROVAL_DENIED");
+    }
+  });
+}

@@ -22,7 +22,6 @@ import {
 } from "../src/workflow/git.ts";
 import {
   digest,
-  scopeApproved,
   validateSecurityAttribution,
 } from "../src/workflow/security-scope.ts";
 import { persistManagedFindings } from "../src/workflow/managed-findings.ts";
@@ -46,8 +45,9 @@ const origin = (id = "verify-005") => ({
 const ui = {
   progress() {},
   ask: async () => undefined,
-  approve: async (r: { kind: string }) =>
-    r.kind === "implementationScope" ? ["approve"] : undefined,
+  approve: async (_r: { kind: string }) => {
+    assert.fail("Unexpected approval request");
+  },
 };
 async function fixture() {
   const cwd = await repository();
@@ -277,12 +277,6 @@ async function prepared(cwd: string, cfg: ReturnType<typeof config>) {
   const engine = new WorkflowEngine(cwd, runnerFor(), ui);
   const s = await engine.start("Address.client_id required", cfg);
   s.results.reviewer = contract;
-  s.scopeApprovals.push({
-    contract,
-    contractHash: digest(JSON.stringify(contract)),
-    originalTaskHash: digest(s.originalTask!),
-    approvedAt: new Date().toISOString(),
-  });
   await writeFile(join(cwd, "math.js"), "export const add = (a,b) => a+b;\n");
   s.phase = "SECURITY_REVIEW";
   s.results.codeReviewer = output("codeReviewer");
@@ -329,7 +323,7 @@ for (const boundary of ["before-write", "after-write"])
     const report = await readFile(join(cwd, "FINDINGS.md"), "utf8");
     assert.equal((report.match(/## Finding /g) ?? []).length, 1);
     assert.equal(await git(cwd, ["show", "HEAD:FINDINGS.md"]), report);
-    assert.equal(scopeApproved(saved), true);
+    assert.equal(saved.pendingApproval, undefined);
   });
 
 test("repeated discovery and changed retry IDs deduplicate by stable identity", async () => {
@@ -569,9 +563,8 @@ test("explicit user risk acceptance survives an identical retry and rehydration,
   assert.equal(asks, 3);
 });
 
-test("prior unrelated findings do not enlarge a later design Contract; explicit scope extensions require a new user decision", async () => {
+test("prior unrelated findings do not enlarge a later design Contract and in-scope revisions progress automatically", async () => {
   const { cwd, cfg } = await fixture();
-  let approvals = 0;
   const runner = new FixtureRunner(async (role, s, n) => {
     if (role === "reviewer")
       return {
@@ -581,7 +574,7 @@ test("prior unrelated findings do not enlarge a later design Contract; explicit 
             ? contract.requiredChanges
             : [
                 ...contract.requiredChanges,
-                "Explicitly approved additional arithmetic behavior",
+                "Correct the implementation-caused arithmetic security regression",
               ],
       };
     if (role === "pentester")
@@ -644,28 +637,13 @@ test("prior unrelated findings do not enlarge a later design Contract; explicit 
       );
     }
   });
-  const engine = new WorkflowEngine(cwd, runner, {
-    ...ui,
-    approve: async (r) => {
-      if (r.kind === "implementationScope") {
-        approvals++;
-        return approvals === 1 ? ["approve"] : undefined;
-      }
-      return undefined;
-    },
-  });
+  const engine = new WorkflowEngine(cwd, runner, ui);
   const s = await engine.start("Fix arithmetic only", cfg);
   await engine.run(s);
-  assert.equal(s.phase, "WAITING_USER");
-  assert.equal(runner.counts.implementor, 1);
-  assert.equal(s.scopeApprovals.length, 1);
-  assert.equal(s.originalTask, "Fix arithmetic only");
-  assert.equal(s.fullCycle, 2);
-  engine.ui.approve = async (r) =>
-    r.kind === "implementationScope" ? ["approve"] : undefined;
-  await engine.run(s);
   assert.equal(s.phase, "DONE", s.blocker);
-  assert.equal(s.scopeApprovals.length, 2);
+  assert.equal(runner.counts.implementor, 2);
+  assert.equal(s.fullCycle, 2);
+  assert.equal(s.questionCount, 0);
   assert.equal(s.originalTask, "Fix arithmetic only");
   assert.ok(s.commit?.files.includes("FINDINGS.md"));
   assert.equal(s.history.filter((e) => e.event === "FIX_DESIGN").length, 1);
@@ -768,28 +746,6 @@ test("8a62a5f4 regression replay: Laravel Address client_id Contract completes w
     await git(cwd, ["show", "HEAD:FINDINGS.md"]),
     /PRE_EXISTING_UNRELATED/,
   );
-});
-
-test("scope approval cannot authorize a Contract changed after the prompt was rendered", async () => {
-  const { cwd, cfg } = await fixture();
-  const runner = new FixtureRunner();
-  const engine = new WorkflowEngine(cwd, runner, ui);
-  const s = await engine.start("Address.client_id only", cfg);
-  engine.ui.approve = async (request) => {
-    if (request.kind === "implementationScope") {
-      s.results.reviewer = {
-        ...s.results.reviewer!,
-        requiredChanges: ["Unapproved authentication redesign"],
-      };
-      return ["approve"];
-    }
-    return undefined;
-  };
-  await engine.run(s);
-  assert.equal(s.phase, "BLOCKED");
-  assert.match(s.blocker ?? "", /Contract changed/);
-  assert.ok(!runner.calls.includes("implementor"));
-  assert.equal(s.scopeApprovals.length, 0);
 });
 
 test("original task integrity survives rehydration and rejects a rewritten boundary", async () => {

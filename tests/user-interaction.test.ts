@@ -339,11 +339,14 @@ for (const prompt of [
       },
     });
     f.decide(["allow_once"]);
+    if (prompt.length > 800)
+      f.ctx.ui.custom = (async () => ["allow_once"]) as any;
     const approval = { ...commandApproval, prompt };
     assert.deepEqual(await f.interaction.approve(approval), ["allow_once"]);
     assert.equal(remote, 0);
-    assert.equal(f.localRequests.length, 1);
-    assert.equal(f.localRequests[0].params.questions[0].prompt, prompt);
+    assert.equal(f.localRequests.length, prompt.length > 800 ? 0 : 1);
+    if (prompt.length <= 800)
+      assert.equal(f.localRequests[0].params.questions[0].prompt, prompt);
     assert.deepEqual(f.notifications, [
       "Pi-Team requires local terminal approval",
     ]);
@@ -487,4 +490,39 @@ test("terminal cancellation closes the SDK dialog and ignores subsequent approva
   assert.equal(await result, undefined);
   done({ mode: "submit", answers: { approval: { values: ["allow_once"] } } });
   assert.equal(f.localRequests.length, 1);
+});
+
+test("complete presentation is ephemeral and must be security checked in full before any delivery", async () => {
+  const { withApprovalPrompt } =
+    await import("../src/integrations/approval-presentation.ts");
+  let sent = 0;
+  const f = fixture({
+    protocolVersion: 1,
+    state: "RUNNING",
+    pendingCount: 0,
+    capabilities: { completeDelivery: true },
+    async request(request) {
+      sent++;
+      assert.equal(request.completeDelivery, true);
+      assert.ok(request.details?.includes("END_OF_SAFE_COMMAND"));
+      return {
+        requestId: request.id,
+        selectedOptionIds: ["deny"],
+        cancelled: false,
+      };
+    },
+  });
+  const safe = withApprovalPrompt(
+    { ...commandApproval },
+    "x".repeat(10000) + "END_OF_SAFE_COMMAND",
+  );
+  assert.doesNotMatch(JSON.stringify(safe), /END_OF_SAFE_COMMAND/);
+  assert.deepEqual(await f.interaction.approve(safe), ["deny"]);
+  assert.equal(f.localRequests.length, 0);
+  const sensitive = withApprovalPrompt(
+    { ...commandApproval },
+    "x".repeat(10000) + " --token=synthetic-secret",
+  );
+  assert.deepEqual(await f.interaction.approve(sensitive), ["deny"]);
+  assert.equal(sent, 1);
 });

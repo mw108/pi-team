@@ -1,7 +1,7 @@
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { createHash } from "node:crypto";
-import { contractIdentity, workflowScopePaths } from "../agents/permissions.ts";
+import { workflowScopePaths } from "../agents/permissions.ts";
 import { policyPath } from "../agents/path-policy.ts";
 import { baselineFileHash, baselineFileContent, hashes } from "./git.ts";
 import { record, type WorkflowState } from "./state.ts";
@@ -156,17 +156,6 @@ export function assertAdditionalFindingSet(
       );
     ids.add(finding.id);
   }
-}
-export function scopeApproved(s: WorkflowState) {
-  const contract = s.results.reviewer;
-  return (
-    !!contract &&
-    s.scopeApprovals.some(
-      (a) =>
-        a.contractHash === contractIdentity(contract) &&
-        a.originalTaskHash === digest(s.originalTask ?? s.task),
-    )
-  );
 }
 export function assertCurrentFindingSet(
   s: WorkflowState,
